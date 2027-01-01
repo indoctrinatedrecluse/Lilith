@@ -117,6 +117,10 @@ pub enum Msg {
     RetryRealDownload
     OpenDownloadInVault
     SetDownloadDir { path: str }
+    CutSelected
+    PasteClipboard
+    RenameSelected
+    SetRenameName { name: str }
     ClearClipboardNotice
     NewFolderStub
     CopySelected
@@ -137,6 +141,17 @@ pub struct State {
     pub r3d_active: bool = false
     pub fs_mode: bool = false
     pub fs_exe: str = ""
+    pub fs_handle: u64 = 0u64
+    pub fs_next_operation: u64 = 8000u64
+    pub fs_active_operation: u64 = 0u64
+    pub fs_active_kind: str = ""
+    pub fs_active_detail: str = ""
+    pub fs_waiting_response: bool = false
+    pub fs_exit_on_complete: bool = false
+    pub clipboard_path: str = ""
+    pub clipboard_name: str = ""
+    pub clipboard_mode: str = ""
+    pub rename_name: str = ""
     pub dl_handle: u64 = 0u64
     pub dl_next_operation: u64 = 9000u64
     pub dl_url: str = ""
@@ -173,6 +188,7 @@ pub struct State {
     pub last_click_ns: u64 = 0u64
     pub chalice_angle: f32 = 0.35
     pub chalice_progress: f32 = 0.674
+    pub sim_download_active: bool = false
     pub last_raster_us: u64 = 0u64
     pub last_vampire_us: u64 = 0u64
     pub last_upload_us: u64 = 0u64

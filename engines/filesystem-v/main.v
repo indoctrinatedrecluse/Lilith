@@ -125,10 +125,13 @@ fn handle_mkdir(id u64, target string) {
 		emit_err(id, 'bad_arg', 'missing path')
 		return
 	}
+	emit_event(id, 'mkdir', 'preparing', 0, 1, 0)
 	os.mkdir_all(target) or {
+		emit_event(id, 'mkdir', 'failed', 0, 1, 0)
 		emit_err(id, 'io_error', err.msg())
 		return
 	}
+	emit_event(id, 'mkdir', 'completed', 1, 1, 0)
 	emit_ok(id, 'created ${target}')
 }
 
@@ -138,6 +141,7 @@ fn handle_delete(id u64, target string) {
 		return
 	}
 	if !os.exists(target) {
+		emit_event(id, 'delete', 'failed', 0, 1, 0)
 		emit_err(id, 'not_found', 'path does not exist')
 		return
 	}
@@ -145,15 +149,18 @@ fn handle_delete(id u64, target string) {
 		// Delete is deliberately non-recursive. A file manager must not silently
 		// destroy a populated directory through its ordinary Delete command.
 		os.rmdir(target) or {
+			emit_event(id, 'delete', 'failed', 0, 1, 0)
 			emit_err(id, 'io_error', err.msg())
 			return
 		}
 	} else {
 		os.rm(target) or {
+			emit_event(id, 'delete', 'failed', 0, 1, 0)
 			emit_err(id, 'io_error', err.msg())
 			return
 		}
 	}
+	emit_event(id, 'delete', 'completed', 1, 1, 0)
 	emit_ok(id, 'deleted ${target}')
 }
 
@@ -173,6 +180,11 @@ fn handle_copy_file(id u64, kind string, src string, dst string) bool {
 		emit_event(id, kind, 'completed', 1, 1, 0)
 		emit_ok(id, 'copied dir ${dst}')
 		return true
+	}
+	if os.exists(dst) {
+		emit_event(id, kind, 'failed', 0, 0, 0)
+		emit_err(id, 'already_exists', 'destination already exists: ${dst}')
+		return false
 	}
 	if os.is_dir(dst) {
 		emit_event(id, kind, 'failed', 0, 0, 0)
@@ -203,6 +215,11 @@ fn handle_copy_file(id u64, kind string, src string, dst string) bool {
 	start_ms := time.now().unix_milli()
 	for {
 		n := rf.read(mut buf) or {
+			// V's Windows file reader can report EOF as an error when the
+			// file length is an exact multiple of the buffer size.
+			if done >= total {
+				break
+			}
 			emit_event(id, kind, 'failed', done, total, 0)
 			emit_err(id, 'io_error', err.msg())
 			return false
@@ -233,21 +250,55 @@ fn handle_move(id u64, src string, dst string) {
 		emit_err(id, 'not_found', 'source not found: ${src}')
 		return
 	}
+	if os.exists(dst) {
+		emit_event(id, 'move', 'failed', 0, 0, 0)
+		emit_err(id, 'already_exists', 'destination already exists: ${dst}')
+		return
+	}
 	total := if os.is_dir(src) { u64(1) } else { u64(os.file_size(src)) }
 	emit_event(id, 'move', 'preparing', 0, total, 0)
 	os.mv(src, dst) or {
 		// Cross-volume fallback: chunked copy + remove
 		if handle_copy_file(id, 'move', src, dst) {
 			if os.is_dir(src) {
-				os.rmdir_all(src) or {}
+				os.rmdir_all(src) or {
+					emit_event(id, 'move', 'failed', total, total, 0)
+					emit_err(id, 'io_error', err.msg())
+					return
+				}
 			} else {
-				os.rm(src) or {}
+				os.rm(src) or {
+					emit_event(id, 'move', 'failed', total, total, 0)
+					emit_err(id, 'io_error', err.msg())
+					return
+				}
 			}
 		}
 		return
 	}
 	emit_event(id, 'move', 'completed', total, total, 0)
 	emit_ok(id, 'moved ${src} -> ${dst}')
+}
+
+fn handle_rename(id u64, src string, dst string) {
+	if !os.exists(src) {
+		emit_event(id, 'rename', 'failed', 0, 0, 0)
+		emit_err(id, 'not_found', 'source not found: ${src}')
+		return
+	}
+	if os.exists(dst) {
+		emit_event(id, 'rename', 'failed', 0, 0, 0)
+		emit_err(id, 'already_exists', 'destination already exists: ${dst}')
+		return
+	}
+	emit_event(id, 'rename', 'preparing', 0, 1, 0)
+	os.mv(src, dst) or {
+		emit_event(id, 'rename', 'failed', 0, 1, 0)
+		emit_err(id, 'io_error', err.msg())
+		return
+	}
+	emit_event(id, 'rename', 'completed', 1, 1, 0)
+	emit_ok(id, 'renamed ${src} -> ${dst}')
 }
 
 fn handle_json_line(line string) bool {
@@ -267,6 +318,7 @@ fn handle_json_line(line string) bool {
 		'delete' { handle_delete(req.id, req.path) }
 		'copy' { handle_copy_file(req.id, 'copy', req.src, req.dst) }
 		'move' { handle_move(req.id, req.src, req.dst) }
+		'rename' { handle_rename(req.id, req.src, req.dst) }
 		'quit' {
 			emit_ok(req.id, 'bye')
 			return false
@@ -320,6 +372,14 @@ fn main() {
 			'--move' {
 				if args.len > 2 {
 					handle_move(1, args[1], args[2])
+				} else {
+					emit_err(1, 'bad_arg', 'missing src/dst')
+				}
+				return
+			}
+			'--rename' {
+				if args.len > 2 {
+					handle_rename(1, args[1], args[2])
 				} else {
 					emit_err(1, 'bad_arg', 'missing src/dst')
 				}

@@ -13,7 +13,7 @@ Detailed checklist and milestone tracker for all M-phases (`M0`–`M5`) leading 
 | **M2 — Living Relics** | `[x]` Complete | Animation Director; real 3D chalice & vampire scenes; simulated events drive fill, turbulence, glow, and character animation. | Two convincing real-time 3D scenes respond smoothly to simulated progress. |
 | **M3 — Vault Opens** | `[x]` Complete | Minimal V filesystem domain/bridge; enumerate directories, navigate, select entries, and basic copy/move/mkdir/delete with events. | Real filesystem browsing and operations drive vampire animation. |
 | **M4 — Hunt Begins** | `[x]` Complete | Rust HTTP/HTTPS service and live Blood-facing controls/events. | Real download progress drives chalice; completed file visible in explorer. |
-| **M5 — POC Integration** | `[ ]` Planned | Unify operation presentation; polish transitions and error/empty/paused/completed states; package Windows build. | End-to-end Lilith demonstration meeting all POC acceptance criteria. |
+| **M5 — POC Integration** | `[~]` In progress | Shared live operation ledger, async filesystem IPC, rename/cut/paste, diagnostics, and packaging are implemented. Final visual/error-state walkthrough remains. | End-to-end Lilith demonstration meeting all POC acceptance criteria. |
 
 ---
 
@@ -129,15 +129,24 @@ Detailed log: [docs/m4-hunt-begins.md](docs/m4-hunt-begins.md)
 
 ---
 
-## [ ] M5 — POC Integration (Planned)
+## [~] M5 — POC Integration (In Progress)
 
-### Planned Work
-- [ ] Unify concurrent download (`M4`) and filesystem (`M3`) operations into one cohesive operation center across the bottom tray, **The Hunt**, and **The Rituals** (showing concurrent live progress, speed/status, pause/cancel, and history).
-- [ ] Polish transitions and all edge states: error banners/recovery, empty folders, no-search-match states, paused transfers, cancelled/failed ops, and completion flourishes.
-- [ ] Implement real **Rename (`F2`)** and **Cut/Paste (`Ctrl+X`/`Ctrl+V`)** actions through the V filesystem engine.
-- [ ] Verify idle/minimized/occluded GPU throttling and `The Sanctum` `Reduced`/`Instant` modes keep CPU/GPU usage near zero when inactive.
-- [ ] Add `--version` / diagnostics summary and clean Windows packaging script (`packaging/`): bundles `lilith.exe`, `lilith_r3d.dll`, `lilith-fs-v.exe`, `lilith-dl-rs.exe`, and run instructions.
-- [ ] Run full end-to-end POC acceptance walkthrough and capture final showcase screenshots.
+Detailed log: [docs/m5-poc-integration.md](docs/m5-poc-integration.md)
+
+### Work Completed
+- [x] Run V filesystem actions over persistent nonblocking JSON-lines IPC; progress no longer blocks Blood’s frame loop.
+- [x] Feed download and filesystem events into the shared **The Rituals** operation history and show active operation count/details in the bottom tray.
+- [x] Implement `F2` Rename and `Ctrl+C`/`Ctrl+X`/`Ctrl+V` copy/cut/paste against the V engine.
+- [x] Fix exact 64 KiB multiple file copies being marked failed at EOF; ordinary Delete remains non-recursive and move cleanup reports failures.
+- [x] Add `--version`, `--diagnostics`, and `packaging/package.ps1` with a bundled Windows README.
+- [x] Verify app-level async rename; persistent V rename/move/delete; concurrent V copy + Rust download; package creation and packaged diagnostics.
+- [x] Confirm the idle hidden Vault app used **0.000 s CPU over 4 s** (sampled process CPU time).
+- [x] Capture a concurrent-operation showcase frame (`build/m5-full-e2e2.bmp`, **1920×1140**).
+
+### Remaining M5 Work
+- [ ] Capture and inspect a visible **The Rituals** operation-center view while download and filesystem progress overlap; verify the error/paused/cancelled/completed UI states in the app.
+- [ ] Measure minimized and occluded rendering behavior on a visible window and record GPU/CPU values for `Reduced` and `Instant` modes.
+- [ ] Run the final POC acceptance walkthrough and mark the unified operation-center acceptance criterion after visual verification.
 
 ### Exit Condition
 - End-to-end Lilith demonstration passing every checkbox in **POC Acceptance Criteria** above.

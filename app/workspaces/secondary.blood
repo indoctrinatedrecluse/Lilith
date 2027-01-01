@@ -133,23 +133,17 @@ pub fn render_rituals(s: State, mut v: ui.View<Msg>) {
                 v.text("rit_t", "THE RITUALS  •  FILE OPERATIONS", title_st)
                 badge_pill(mut v, "rit_b", if s.fs_mode { "V ENGINE IPC ACTIVE" } else { "SIMULATED M2 EVENTS" }, s.fs_mode)
             }
-            v.text("rit_desc", "Normalized Copy/Move/Extract events drive breathing, eyelid parting, head lift, and crimson eye emissive through the Animation Director.", sub_st)
+            v.text("rit_desc", "The shared operation ledger tracks downloads and filesystem work; Copy/Move events also awaken the vampire.", sub_st)
             for i in 0u64..s.rituals.len() {
                 let r = s.rituals[i]
-                let r_pct = if i == 0u64 { s.director.vampire_awaken } else { r.pct }
+                let r_pct = r.pct
                 v.col("rit_${r.id}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
                     v.row("rit_top_${r.id}", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
                         v.row("rit_l_${r.id}", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
                             badge_pill(mut v, "rit_v_${r.id}", r.verb, r_pct > 0.0 && r_pct < 1.0)
                             v.text("rit_d_${r.id}", r.detail, name_st)
                         }
-                        let live_status = if i == 0u64 {
-                            let ap = (r_pct * 100.0).to_u64()
-                            if ap == 0u64 { "Sleeping • 0%" } else if ap >= 100u64 { "Awakened • 100%" } else { "Awakening • ${ap}%" }
-                        } else {
-                            r.status
-                        }
-                        v.text("rit_s_${r.id}", live_status, sub_st)
+                        v.text("rit_s_${r.id}", r.status, sub_st)
                     }
                     v.canvas("rit_bar_${r.id}", ui.Size { w: 520.0, h: 8.0 }) { mut c, _ =>
                         paint_progress_bar(mut c, 520.0, 8.0, r_pct, r_pct >= 1.0 || r_pct == 0.0, anim_on)

@@ -102,12 +102,14 @@ fn render_vampire_frame(
 
 fn wants_chalice_live(s: State) -> bool {
     if s.anim_mode != AnimIntensity.Full { return false }
-    if s.workspace == Workspace.Hunt { return true }
+    let filling = if s.director.chalice_target_fill > s.director.chalice_fill { s.director.chalice_target_fill - s.director.chalice_fill > 0.002 } else { s.director.chalice_fill - s.director.chalice_target_fill > 0.002 }
+    let active = s.dl_active_operation > 0u64 || s.sim_download_active || filling || s.director.chalice_complete_hold > 0.0 || s.director.chalice_glow > 0.02
+    if s.workspace == Workspace.Hunt { return active }
     if s.workspace == Workspace.Vault && s.show_inspector {
         match find_entry_ix(s, s.selected_id) {
             .Some(ix) => {
                 let id = s.entries[ix].id
-                return s.entries[ix].is_relic_3d && id != 109u64 && id != 130u64 && id != 131u64
+                return active && s.entries[ix].is_relic_3d && id != 109u64 && id != 130u64 && id != 131u64
             }
             .None => return false
         }
@@ -117,9 +119,11 @@ fn wants_chalice_live(s: State) -> bool {
 
 fn wants_vampire_live(s: State) -> bool {
     if s.anim_mode != AnimIntensity.Full { return false }
-    if s.workspace == Workspace.Rituals { return true }
+    let settling = if s.director.vampire_target_awaken > s.director.vampire_awaken { s.director.vampire_target_awaken - s.director.vampire_awaken > 0.002 } else { s.director.vampire_awaken - s.director.vampire_target_awaken > 0.002 }
+    let active = s.fs_waiting_response || settling
+    if s.workspace == Workspace.Rituals { return active }
     if s.workspace == Workspace.Vault && s.show_inspector {
-        return s.selected_id == 109u64 || s.selected_id == 130u64 || s.selected_id == 131u64
+        return active && (s.selected_id == 109u64 || s.selected_id == 130u64 || s.selected_id == 131u64)
     }
     false
 }
@@ -152,7 +156,8 @@ fn load_real_dir(mut s: State, target: str, push_hist: bool) needs { std.sys.Pro
     s.status_msg = "V engine: $count items in ${s.current_path}"
 }
 
-fn process_pending_fs(mut s: State) -> bool needs { std.sys.Process } {
+fn process_pending_fs(mut s: State) -> bool needs { std.sys.Process, FsPipe } {
+    if s.fs_waiting_response { return false }
     if !s.fs_mode || s.pending_fs_cmd.len() == 0u64 { return false }
     let cmd = s.pending_fs_cmd.clone()
     let arg = s.pending_fs_arg.clone()
@@ -165,40 +170,27 @@ fn process_pending_fs(mut s: State) -> bool needs { std.sys.Process } {
         let is_hist = arg2 == "hist"
         load_real_dir(mut s, arg, !is_hist)
         return true
-    } else if cmd == "mkdir" {
-        let r = fs_mkdir(s.fs_exe, arg)
-        s.status_msg = if r.ok { r.message } else { "mkdir failed: ${r.message}" }
-        load_real_dir(mut s, s.current_path.clone(), false)
-        return true
-    } else if cmd == "delete" {
-        let r = fs_delete(s.fs_exe, arg)
-        s.status_msg = if r.ok { r.message } else { "delete failed: ${r.message}" }
-        load_real_dir(mut s, s.current_path.clone(), false)
-        return true
-    } else if cmd == "copy" {
-        let r = fs_copy(s.fs_exe, arg, arg2)
-        for i in 0u64..r.events.len() {
-            director_apply_event(mut s.director, r.events[i])
+    } else {
+        if s.fs_handle == 0u64 {
+            s.status_msg = "V filesystem IPC bridge is unavailable"
+            return true
         }
-        let next_rits: Vec<RitualItem> = [
-            RitualItem {
-                id: s.next_id,
-                verb: "COPY",
-                detail: "$arg  ->  $arg2",
-                status: if r.ok { "Completed (${r.events.len()} events)" } else { "Failed" },
-                pct: if r.ok { 1.0 } else { 0.0 },
-            },
-        ]
-        s.next_id += 1u64
-        for i in 0u64..std.num.min(4u64, s.rituals.len()) {
-            next_rits.push(s.rituals[i].clone())
+        let id = s.fs_next_operation
+        s.fs_next_operation += 1u64
+        let path = if cmd == "mkdir" || cmd == "delete" { arg.clone() } else { "" }
+        let src = if cmd == "copy" || cmd == "move" || cmd == "rename" { arg.clone() } else { "" }
+        let dst = if cmd == "copy" || cmd == "move" || cmd == "rename" { arg2.clone() } else { "" }
+        if fs_pipe_send_op(s.fs_handle, id, FsPipeRequest { cmd: cmd.clone(), path, src, dst }) {
+            s.fs_active_operation = id
+            s.fs_active_kind = cmd.clone()
+            s.fs_active_detail = if cmd == "mkdir" || cmd == "delete" { arg.clone() } else { "${arg}  →  ${arg2}" }
+            s.fs_waiting_response = true
+            s.status_msg = "${cmd} queued in the operation center"
+            return true
         }
-        s.rituals = move next_rits
-        s.status_msg = if r.ok { "Copied via V engine (${r.events.len()} IPC events)" } else { "Copy failed: ${r.message}" }
-        load_real_dir(mut s, s.current_path.clone(), false)
+        s.status_msg = "Could not send ${cmd} to the V filesystem engine"
         return true
     }
-    false
 }
 
 fn download_filename(url: str) -> str {
@@ -222,10 +214,11 @@ fn process_pending_dl(mut s: State) needs { Dl } {
         let path = if s.dl_destination.len() > 0u64 { s.dl_destination.clone() } else { join_win_path(dir, "Lilith-${op}-${download_filename(s.dl_url)}") }
         if dl_send_start(s.dl_handle, op, s.dl_url, path) {
             s.dl_active_operation = op
+            s.sim_download_active = false
             s.dl_destination = path.clone()
             let d = s.downloads[0].clone()
             d.id = op
-            d.filename = s.dl_url.clone()
+            d.filename = download_filename(s.dl_url)
             d.progress = 0.0
             d.paused = false
             d.done = false
@@ -242,6 +235,73 @@ fn process_pending_dl(mut s: State) needs { Dl } {
         if !dl_send_control(s.dl_handle, req_id, s.pending_dl_operation, cmd) {
             s.status_msg = "Could not send transfer control request"
         }
+    }
+}
+
+fn upsert_operation(mut s: State, id: u64, verb: str, detail: str, status: str, pct: f32) {
+    let item = RitualItem { id, verb: verb.clone(), detail: detail.clone(), status: status.clone(), pct }
+    let next: Vec<RitualItem> = [item]
+    let kept: u64 = 0u64
+    for i in 0u64..s.rituals.len() {
+        if s.rituals[i].id != id && kept < 7u64 {
+            next.push(s.rituals[i].clone())
+            kept += 1u64
+        }
+    }
+    s.rituals = move next
+}
+
+fn poll_fs_events(mut s: State) needs { FsPipe, std.sys.Process } {
+    if s.fs_handle == 0u64 { return }
+    let raw_buf: buf<u8> = std.buf.filled<u8>(8192u64, 0u8)
+    loop {
+        let n = fs_pipe_read_line(s.fs_handle, mut raw_buf)
+        if n == 0u64 { break }
+        let line = ""
+        try { line = std.text.from_utf8_slice(std.buf.slice_u8_mut(mut raw_buf, 0u64, n))? } catch { std.Malformed { .. } => continue }
+        try {
+            let b = std.bytes.of_str(line)
+            let c = std.json.Cursor.new(b.view_of())
+            let ty = c.str_or("type", "")?
+            if ty == "event" {
+                let op_id = c.u64_or("operation_id", 0u64)?
+                let kind_s = c.str_or("kind", s.fs_active_kind)?
+                let phase_s = c.str_or("phase", "running")?
+                let done = c.u64_or("completed_units", 0u64)?
+                let total = c.u64_or("total_units", 0u64)?
+                let rate = c.u64_or("rate_bps", 0u64)?
+                let pct = if total > 0u64 { std.num.min(done.to_f32() / total.to_f32(), 1.0) } else if phase_s == "completed" { 1.0 } else { 0.0 }
+                let kind = if kind_s == "move" { OpKind.Move } else if kind_s == "rename" { OpKind.Rename } else if kind_s == "delete" || kind_s == "mkdir" { OpKind.Verify } else { OpKind.Copy }
+                director_apply_event(mut s.director, OperationEvent {
+                    operation_id: op_id, kind, phase: parse_phase(phase_s),
+                    completed_units: done, total_units: total, rate_bps: rate,
+                    timestamp_ns: c.u64_or("timestamp_ms", 0u64)? * 1000000u64,
+                    error_code: 0u32,
+                })
+                upsert_operation(mut s, op_id, kind_s, s.fs_active_detail, phase_s, pct)
+            } else if ty == "ok" {
+                let msg = c.str_or("message", "Filesystem operation completed")?
+                let id = s.fs_active_operation
+                upsert_operation(mut s, id, s.fs_active_kind, s.fs_active_detail, "completed", 1.0)
+                s.status_msg = msg
+                if s.fs_active_kind == "move" { s.clipboard_path = ""; s.clipboard_name = "" }
+                if s.fs_active_kind == "rename" { s.rename_name = "" }
+                s.fs_active_operation = 0u64
+                s.fs_active_kind = ""
+                s.fs_active_detail = ""
+                s.fs_waiting_response = false
+                if s.current_path.len() > 0u64 { load_real_dir(mut s, s.current_path.clone(), false) }
+            } else if ty == "error" {
+                let code = c.str_or("code", "io_error")?
+                let msg = c.str_or("message", "Filesystem operation failed")?
+                upsert_operation(mut s, s.fs_active_operation, s.fs_active_kind, s.fs_active_detail, "failed: ${code}", 0.0)
+                s.status_msg = "Filesystem operation failed: ${msg}"
+                s.fs_active_operation = 0u64
+                s.fs_active_kind = ""
+                s.fs_active_detail = ""
+                s.fs_waiting_response = false
+            }
+        } catch { std.json.Bad { .. } => s.status_msg = "Malformed V filesystem event" }
     }
 }
 
@@ -285,6 +345,8 @@ fn poll_download_events(mut s: State) needs { Dl, std.sys.Process } {
                 else if phase_s == "cancelled" { d.eta_label = "Cancelled" }
                 let _ = replace_download(mut s.downloads, 0u64, move d)
                 s.status_msg = "Download ${phase_s}: ${format_bytes(done)}"
+                let pct = if total > 0u64 { std.num.min(done.to_f32() / total.to_f32(), 1.0) } else if phase_s == "completed" { 1.0 } else { 0.0 }
+                upsert_operation(mut s, op_id, "DOWNLOAD", s.dl_destination, phase_s, pct)
                 if phase_s == "completed" || phase_s == "failed" || phase_s == "cancelled" {
                     s.dl_active_operation = 0u64
                     s.dl_can_retry = phase_s == "failed" || phase_s == "cancelled"
@@ -306,12 +368,33 @@ fn poll_download_events(mut s: State) needs { Dl, std.sys.Process } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    provide { ui.WindowHost, R3d, Dl } {
+    let argv = std.os.args()
+    let want_version = false
+    let want_diag = false
+    for arg in argv {
+        if arg == "--version" { want_version = true }
+        if arg == "--diagnostics" { want_diag = true }
+    }
+    if want_version {
+        log("Lilith 0.1.0\n")
+        return 0u8
+    }
+    if want_diag {
+        let fs = find_fs_engine()
+        let dl = find_dl_engine()
+        let r3d = if exists_safe("lilith_r3d.dll") || exists_safe("build\\lilith_r3d.dll") { "available" } else { "missing (CPU chalice fallback)" }
+        log("Lilith 0.1.0 diagnostics\n")
+        log("3D renderer: $r3d\n")
+        log("V filesystem: ${if fs.len() > 0u64 { "available" } else { "missing" }}\n")
+        log("Rust downloads: ${if dl.len() > 0u64 { "available" } else { "missing" }}\n")
+        return if fs.len() > 0u64 && dl.len() > 0u64 { 0u8 } else { 1u8 }
+    }
+    provide { ui.WindowHost, R3d, Dl, FsPipe } {
         run_shell()
     }
 }
 
-fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = std.os.args()
     let max_frames: u64 = 0u64
     let save_bmp: str = ""
@@ -327,6 +410,10 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
     let init_download_dir: str = ""
     let auto_open_download = false
     let exit_on_download = false
+    let init_fs_cmd: str = ""
+    let init_fs_arg: str = ""
+    let init_fs_arg2: str = ""
+    let exit_on_fs = false
     let force_sample = false
 
     let i: u64 = 0u64
@@ -379,6 +466,21 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         } else if a == "--exit-on-download" {
             exit_on_download = true
             i += 1u64
+        } else if a == "--fs-command" && i + 1u64 < args.len() {
+            init_fs_cmd = args[i + 1u64]
+            i += 2u64
+        } else if a == "--fs-path" && i + 1u64 < args.len() {
+            init_fs_arg = args[i + 1u64]
+            i += 2u64
+        } else if a == "--fs-src" && i + 1u64 < args.len() {
+            init_fs_arg = args[i + 1u64]
+            i += 2u64
+        } else if a == "--fs-dst" && i + 1u64 < args.len() {
+            init_fs_arg2 = args[i + 1u64]
+            i += 2u64
+        } else if a == "--exit-on-fs" {
+            exit_on_fs = true
+            i += 1u64
         } else if a == "--glow" && i + 1u64 < args.len() {
             init_glow = std.num.parse_i64(args[i + 1u64]) ?? -1
             i += 2u64
@@ -422,6 +524,10 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
     if init_download_dir.len() > 0u64 { state.dl_destination_dir = init_download_dir.clone() }
     state.dl_auto_open_vault = auto_open_download
     state.dl_exit_on_complete = exit_on_download
+    state.fs_exit_on_complete = exit_on_fs
+    state.pending_fs_cmd = init_fs_cmd.clone()
+    state.pending_fs_arg = init_fs_arg.clone()
+    state.pending_fs_arg2 = init_fs_arg2.clone()
 
     // Activate V filesystem engine unless --sample or engine binary missing
     let fs_exe = if force_sample { "" } else { find_fs_engine() }
@@ -434,6 +540,8 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         }
         load_real_dir(mut state, init_path, true)
         log("Lilith M3 V engine active: ${state.current_path} (${state.entries.len()} entries)\n")
+        state.fs_handle = fs_pipe_open(fs_exe)
+        if state.fs_handle != 0u64 { log("Lilith M5 persistent V filesystem IPC active\n") }
     } else {
         log("Lilith M3 running with sample VFS\n")
     }
@@ -443,6 +551,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         if state.dl_handle != 0u64 { log("Lilith M4 Rust HTTP engine active\n") }
     }
     defer Dl.close(state.dl_handle)
+    defer FsPipe.close(state.fs_handle)
     if init_download_url.len() > 0u64 {
         state.search = init_download_url.clone()
         state.dl_url = init_download_url.clone()
@@ -522,6 +631,12 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         if process_pending_fs(mut state) {
             w.invalidate()
         }
+        poll_fs_events(mut state)
+        if state.fs_waiting_response { w.invalidate() }
+        if state.fs_exit_on_complete && state.pending_fs_cmd.len() == 0u64 && !state.fs_waiting_response {
+            state.fs_exit_on_complete = false
+            max_frames = state.frames + 1u64
+        }
         process_pending_dl(mut state)
         poll_download_events(mut state)
         if state.dl_exit_on_complete && state.downloads[0].done {
@@ -533,9 +648,13 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         let dt_s = ((now_ns - prev_ns).to_f32()) / 1000000000.0
         prev_ns = now_ns
 
-        let dl_running = state.downloads.len() > 0u64 && !state.downloads[0].paused && !state.downloads[0].done
-        let rit_running = state.director.vampire_target_awaken > 0.15 && state.director.vampire_target_awaken < 0.99
-        director_step(mut state.director, dt_s, dl_running, rit_running)
+        let dl_running = (state.dl_active_operation > 0u64 || state.sim_download_active) && !state.downloads[0].paused && !state.downloads[0].done
+        let rit_running = state.fs_waiting_response && (state.fs_active_kind == "copy" || state.fs_active_kind == "move")
+        let ch_settling = if state.director.chalice_target_fill > state.director.chalice_fill { state.director.chalice_target_fill - state.director.chalice_fill > 0.002 } else { state.director.chalice_fill - state.director.chalice_target_fill > 0.002 }
+        let vp_settling = if state.director.vampire_target_awaken > state.director.vampire_awaken { state.director.vampire_target_awaken - state.director.vampire_awaken > 0.002 } else { state.director.vampire_awaken - state.director.vampire_target_awaken > 0.002 }
+        if dl_running || rit_running || ch_settling || vp_settling || state.director.chalice_complete_hold > 0.0 {
+            director_step(mut state.director, dt_s, dl_running, rit_running)
+        }
 
         if dl_running && state.dl_active_operation == 0u64 && state.anim_mode == AnimIntensity.Full {
             state.chalice_progress += dt_s * 0.045

@@ -237,6 +237,7 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
                 let p_now = d.paused
                 let cur_prog = d.progress
                 let _ = replace_download(mut s.downloads, 0u64, move d)
+                s.sim_download_active = !p_now
                 let phase = if p_now { OpPhase.Paused } else { OpPhase.Running }
                 director_apply_event(mut s.director, OperationEvent {
                     operation_id: 1u64,
@@ -328,17 +329,54 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             match find_entry_ix(s, s.selected_id) {
                 .Some(ix) => {
                     if s.fs_mode && s.entries[ix].full_path.len() > 0u64 {
-                        let src = s.entries[ix].full_path.clone()
-                        let name = s.entries[ix].name.clone()
-                        s.pending_fs_cmd = "copy"
-                        s.pending_fs_arg = src
-                        s.pending_fs_arg2 = join_win_path(s.current_path, "copy_of_${name}")
-                        s.status_msg = "Copying \"$name\" via V engine..."
+                        s.clipboard_path = s.entries[ix].full_path.clone()
+                        s.clipboard_name = s.entries[ix].name.clone()
+                        s.clipboard_mode = "copy"
+                        s.status_msg = "Copied \"${s.clipboard_name}\" to clipboard"
                     } else {
                         s.status_msg = "Copied \"${s.entries[ix].name}\" to clipboard"
                     }
                 }
                 .None => s.status_msg = "Nothing selected to copy"
+            }
+        }
+        Msg.CutSelected => {
+            match find_entry_ix(s, s.selected_id) {
+                .Some(ix) => {
+                    if s.fs_mode && s.entries[ix].full_path.len() > 0u64 {
+                        s.clipboard_path = s.entries[ix].full_path.clone()
+                        s.clipboard_name = s.entries[ix].name.clone()
+                        s.clipboard_mode = "move"
+                        s.status_msg = "Cut \"${s.clipboard_name}\" — ready to move"
+                    } else { s.status_msg = "Cut is available for real filesystem entries" }
+                }
+                .None => s.status_msg = "Nothing selected to cut"
+            }
+        }
+        Msg.PasteClipboard => {
+            if s.clipboard_path.len() == 0u64 { s.status_msg = "Clipboard is empty" }
+            else if s.fs_mode {
+                s.pending_fs_cmd = if s.clipboard_mode == "copy" { "copy" } else { "move" }
+                s.pending_fs_arg = s.clipboard_path.clone()
+                let pasted_name = if s.clipboard_mode == "copy" { "copy_of_${s.clipboard_name}" } else { s.clipboard_name.clone() }
+                s.pending_fs_arg2 = join_win_path(s.current_path, pasted_name)
+                s.status_msg = "${s.pending_fs_cmd} \"${s.clipboard_name}\" via V engine..."
+            } else { s.status_msg = "Paste is available in real filesystem locations" }
+        }
+        Msg.SetRenameName { name } => s.rename_name = move name
+        Msg.RenameSelected => {
+            match find_entry_ix(s, s.selected_id) {
+                .Some(ix) => {
+                    if !s.fs_mode || s.entries[ix].full_path.len() == 0u64 { s.status_msg = "Rename is available for real filesystem entries" }
+                    else if s.rename_name.trim().len() == 0u64 { s.status_msg = "Enter a new name before renaming" }
+                    else {
+                        s.pending_fs_cmd = "rename"
+                        s.pending_fs_arg = s.entries[ix].full_path.clone()
+                        s.pending_fs_arg2 = join_win_path(s.current_path, s.rename_name.trim())
+                        s.status_msg = "Renaming \"${s.entries[ix].name}\"..."
+                    }
+                }
+                .None => s.status_msg = "Nothing selected to rename"
             }
         }
         Msg.DeleteSelected => {
@@ -371,6 +409,7 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             let next_p = s.chalice_progress + 0.20
             if next_p >= 1.0 { next_p = 1.0 }
             s.chalice_progress = next_p
+            s.sim_download_active = next_p < 1.0
             if s.downloads.len() > 0u64 {
                 let d = s.downloads[0].clone()
                 d.progress = next_p
@@ -393,6 +432,7 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
         }
         Msg.SimDownloadComplete => {
             s.chalice_progress = 1.0
+            s.sim_download_active = false
             if s.downloads.len() > 0u64 {
                 let d = s.downloads[0].clone()
                 d.progress = 1.0
@@ -427,6 +467,7 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             s.status_msg = "Simulated Ritual event -> Vampire target ${pct}%"
         }
         Msg.ResetChalice => {
+            s.sim_download_active = false
             s.chalice_progress = 0.0
             s.chalice_angle = 0.0
             s.director.chalice_target_fill = 0.0
@@ -597,12 +638,19 @@ fn draw_toolbar(s: State, mut v: ui.View<Msg>) {
     let has_sel = s.selected_id != 0u64
     let vis_count = visible_entries(s).len()
     let info_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font { scale: 0.80 } })
+    let rename_st = v.style(ui.Style { bg: .Some(c_obsidian()), border_w: 1.0, border: .Some(c_gold_dim()), radius: RADIUS_SM, color: .Some(c_parchment()), pad: ui.Insets.xy(7.0, 3.0), font: ui.Font { scale: 0.82 } })
 
     v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: TOOLBAR_H }, gap: 6.0, align: .Center, justify: .SpaceBetween, style: tb_st }) { mut v =>
         v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             gothic_btn(mut v, "tb_new", "+ New Folder", true, false, Msg.NewFolderStub)
+            gothic_btn(mut v, "tb_cut", "Cut", false, !has_sel, Msg.CutSelected)
             gothic_btn(mut v, "tb_copy", "Copy", false, !has_sel, Msg.CopySelected)
+            gothic_btn(mut v, "tb_paste", "Paste", false, s.clipboard_path.len() == 0u64, Msg.PasteClipboard)
             gothic_btn(mut v, "tb_del", "Delete", false, !has_sel, Msg.DeleteSelected)
+            v.field("rename_name", "New name", s.rename_name, ui.FieldSpec { w: ui.Sizing.Fixed { pt: 140.0 }, h: ui.Sizing.Fixed { pt: 27.0 }, style: rename_st }) { move name =>
+                Msg.SetRenameName { name: move name }
+            }
+            gothic_btn(mut v, "tb_rename", "Rename", false, !has_sel, Msg.RenameSelected)
             gothic_btn(mut v, "tb_all", "Select All", s.all_selected, vis_count == 0u64, Msg.SelectAll)
             gothic_btn(mut v, "tb_sort", "Sort: ${sort_label(s.sort_field)}", false, false, Msg.CycleSort)
         }
@@ -695,12 +743,14 @@ fn draw_bottom_tray(s: State, mut v: ui.View<Msg>) {
     let pct = (primary.progress * 100.0).to_u64()
     let p_val = primary.progress
     let p_paused = primary.paused
+    let active_count: u64 = (if s.dl_active_operation > 0u64 { 1u64 } else { 0u64 }) + (if s.fs_waiting_response { 1u64 } else { 0u64 })
+    let op_summary = if s.fs_waiting_response { "${s.fs_active_kind}: ${s.fs_active_detail}" } else { s.status_msg }
 
     v.row("bottom_tray", ui.Box { w: .Fill, h: .Fixed { pt: TRAY_H }, gap: 12.0, align: .Center, justify: .SpaceBetween, style: tray_st }) { mut v =>
         v.col("tray_info", ui.Box { w: .Fixed { pt: 270.0 }, h: .Hug, gap: 2.0 }) { mut v =>
             v.text("tr_n", primary.filename, name_st)
             let state_s = if primary.paused { "Paused • ${pct}%" } else { "Downloading • ${pct}%" }
-            v.text("tr_s", "$state_s  •  ${s.status_msg}", sub_st)
+            v.text("tr_s", "$state_s  •  $op_summary", sub_st)
         }
         v.col("tray_prog", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             v.canvas("tr_bar", ui.Size { w: 460.0, h: 10.0 }) { mut c, _ =>
@@ -709,7 +759,7 @@ fn draw_bottom_tray(s: State, mut v: ui.View<Msg>) {
             v.row("tr_stats", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
                 let sp = if primary.paused { "0.0 MB/s" } else { primary.speed_label }
                 v.text("tr_sp", "$sp  |  ${primary.size_label}  |  ${primary.eta_label}", sub_st)
-                v.text("tr_q", "2 active transfers", sub_st)
+                v.text("tr_q", "${active_count} active operations", sub_st)
             }
         }
         v.row("tray_acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
@@ -735,6 +785,10 @@ pub fn shell_draw(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Backspace, ui.Mods {}, Msg.GoUp)
         v.key(ui.KeyIn.Delete, ui.Mods {}, Msg.DeleteSelected)
         v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods { ctrl: true }, Msg.SelectAll)
+        v.key(ui.KeyIn.Char { ch: 99u32 }, ui.Mods { ctrl: true }, Msg.CopySelected)
+        v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods { ctrl: true }, Msg.CutSelected)
+        v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { ctrl: true }, Msg.PasteClipboard)
+        v.key(ui.KeyIn.F { n: 2u8 }, ui.Mods {}, Msg.RenameSelected)
         v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { ctrl: true }, Msg.SetView { mode: ViewMode.Grid })
         v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { ctrl: true }, Msg.SetView { mode: ViewMode.Details })
         v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { ctrl: true }, Msg.ToggleInspector)

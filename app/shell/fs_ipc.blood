@@ -3,6 +3,54 @@
 /// `std.json.Cursor` (no internal structs or C ABI shared across Blood and V).
 namespace lilith
 
+pub extern service FsPipe {
+    fn open(exe: [u8]) -> u64 = "lilith_fs_open";
+    fn send(handle: u64, line: [u8]) -> i32 = "lilith_fs_send";
+    fn read(handle: u64, @ptr mut out: [u8], cap: u64) -> u64 = "lilith_fs_read";
+    fn close(handle: u64) = "lilith_fs_close";
+}
+
+pub struct FsPipeRequest {
+    pub cmd: str
+    pub path: str
+    pub src: str
+    pub dst: str
+}
+
+pub fn fs_pipe_open(exe: str) -> u64 needs { FsPipe } {
+    let b = std.bytes.of_str(exe)
+    FsPipe.open(b.view_of())
+}
+
+fn fs_quote(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 2u64)
+    out.push_byte(34u8)
+    for i in 0u64..s.len() {
+        let ch = s.byte(i)
+        if ch == 34u8 || ch == 92u8 { out.push_byte(92u8) }
+        if ch == 10u8 { out.push_byte(92u8); out.push_byte(110u8) }
+        else if ch == 13u8 { out.push_byte(92u8); out.push_byte(114u8) }
+        else if ch == 9u8 { out.push_byte(92u8); out.push_byte(116u8) }
+        else { out.push_byte(ch) }
+    }
+    out.push_byte(34u8)
+    let result = ""
+    try { result = out.to_str()? } catch { std.Malformed { .. } => result = "\"\"" }
+    result
+}
+
+pub fn fs_pipe_send_op(handle: u64, id: u64, req: FsPipeRequest) -> bool needs { FsPipe } {
+    let line = "{\"v\":1,\"id\":${id},\"cmd\":${fs_quote(req.cmd)},\"path\":${fs_quote(req.path)},\"src\":${fs_quote(req.src)},\"dst\":${fs_quote(req.dst)}}"
+    let b = std.bytes.of_str(line)
+    FsPipe.send(handle, b.view_of()) != 0
+}
+
+pub fn fs_pipe_read_line(handle: u64, mut out: buf<u8>) -> u64 needs { FsPipe } {
+    let cap = out.len()
+    let dst: [u8] = std.buf.slice_u8_mut(mut out, 0u64, cap)
+    FsPipe.read(handle, mut dst, cap)
+}
+
 pub struct FsListResult {
     pub ok: bool
     pub path: str
@@ -244,7 +292,7 @@ fn parse_op_result(raw: str) -> FsOpResult {
                 let total = c.u64_or("total_units", 0u64)?
                 let rate = c.u64_or("rate_bps", 0u64)?
                 let ts = c.u64_or("timestamp_ms", 0u64)?
-                let kind = if kind_s == "move" { OpKind.Move } else { OpKind.Copy }
+                let kind = if kind_s == "move" { OpKind.Move } else if kind_s == "rename" { OpKind.Rename } else { OpKind.Copy }
                 events.push(OperationEvent {
                     operation_id: op_id,
                     kind,
