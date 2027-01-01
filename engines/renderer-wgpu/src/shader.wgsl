@@ -1,0 +1,221 @@
+// Lilith M2 WGSL Shader — Deep Gothic PBR-inspired Blinn-Phong + Fresnel + Blood Liquid + Emissive
+// Renders into Bgra8UnormSrgb (hardware encodes linear -> sRGB once, matching Blood's D3D12 SRV).
+
+struct FrameUniforms {
+    view_proj: mat4x4<f32>,
+    cam_pos: vec4<f32>,       // xyz = camera world pos, w = time_s
+    params_a: vec4<f32>,      // x = fill/awaken, y = agitation/eyelid, z = glow/eye_glow, w = mode (0=chalice, 1=vampire)
+    params_b: vec4<f32>,      // x = key_intensity, y = rim_intensity, z = bg_hue, w = unused
+};
+
+@group(0) @binding(0)
+var<uniform> u: FrameUniforms;
+
+struct BgOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn bg_vs(@builtin(vertex_index) vid: u32) -> BgOut {
+    var positions = array<vec2<f32>, 3>(
+        vec2<f32>(-1.0, -3.0),
+        vec2<f32>(-1.0,  1.0),
+        vec2<f32>( 3.0,  1.0),
+    );
+    let p = positions[vid];
+    var out: BgOut;
+    out.pos = vec4<f32>(p, 0.9999, 1.0);
+    out.uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    return out;
+}
+
+@fragment
+fn bg_fs(inp: BgOut) -> @location(0) vec4<f32> {
+    let centered = inp.uv * 2.0 - vec2<f32>(1.0, 1.0);
+    let d2 = dot(centered, centered);
+    let t = u.cam_pos.w;
+    let flicker = 0.93 + 0.07 * sin(t * 7.3) * sin(t * 3.1 + 1.2);
+    let glow = clamp(1.0 - d2 * 0.85, 0.0, 1.0);
+    let halo = pow(clamp(1.0 - abs(length(centered) - 0.54) * 3.8, 0.0, 1.0), 2.0);
+    let mode = u.params_a.w;
+
+    // True linear dark obsidian-cathedral backdrop
+    var base = vec3<f32>(0.0025, 0.0012, 0.0020);
+    var core_col = vec3<f32>(0.075, 0.004, 0.008);
+    if (mode > 0.5) {
+        let awk = u.params_a.x;
+        let sleep_col = vec3<f32>(0.008, 0.012, 0.032);
+        let wake_col = vec3<f32>(0.095, 0.005, 0.010);
+        core_col = mix(sleep_col, wake_col, awk);
+        base = vec3<f32>(0.0018, 0.0014, 0.0028);
+    }
+
+    // Subtle pointed gothic cathedral arch rib lighting behind the relic
+    let ax = abs(centered.x);
+    let arch_y = 0.68 - 1.15 * pow(ax, 1.5);
+    let arch_glow = smoothstep(0.055, 0.0, abs(centered.y + 0.14 - arch_y)) * (1.0 - smoothstep(0.55, 0.88, ax));
+
+    let comp_flash = u.params_a.z * (1.0 - mode);
+    let col = base
+        + core_col * (glow * glow * flicker)
+        + vec3<f32>(0.08, 0.042, 0.012) * (halo * 0.25 + arch_glow * 0.35)
+        + vec3<f32>(0.24, 0.12, 0.03) * (comp_flash * glow * 0.55);
+    return vec4<f32>(col, 1.0);
+}
+
+// -----------------------------------------------------------------------------
+// 3D Hero Mesh Pass (strict linear RGB)
+//   0 = Antique Gold metal
+//   1 = Dark Obsidian / Velvet cloak / hair
+//   2 = Crimson Blood Liquid (animated ripples + deep subsurface glow)
+//   3 = Faceted Deep Ruby Cabochon / Oxblood velvet
+//   4 = Cool Aristocratic Marble-Pale Skin
+//   5 = Vampire Glowing Crimson/Gold Iris
+//   6 = Golden Ember / Completion Flourish Ring
+//   7 = Burnished Silver Filigree / Tiara
+// -----------------------------------------------------------------------------
+
+struct VsIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) mat_id: f32,
+};
+
+struct VsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_n: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) mat_id: f32,
+};
+
+@vertex
+fn mesh_vs(inp: VsIn) -> VsOut {
+    var out: VsOut;
+    out.clip_pos = u.view_proj * vec4<f32>(inp.pos, 1.0);
+    out.world_pos = inp.pos;
+    out.world_n = normalize(inp.normal);
+    out.uv = inp.uv;
+    out.mat_id = inp.mat_id;
+    return out;
+}
+
+@fragment
+fn mesh_fs(inp: VsOut) -> @location(0) vec4<f32> {
+    let t = u.cam_pos.w;
+    var n = normalize(inp.world_n);
+    let v = normalize(u.cam_pos.xyz - inp.world_pos);
+    let mat = inp.mat_id;
+
+    let flicker = 0.92 + 0.08 * sin(t * 8.1) * cos(t * 4.7);
+    let key_dir = normalize(vec3<f32>(0.55, 0.72, 0.68));
+    let key_col = vec3<f32>(1.00, 0.78, 0.44) * (u.params_b.x * flicker);
+
+    let fill_dir = normalize(vec3<f32>(-0.78, 0.36, 0.38));
+    let fill_col = vec3<f32>(0.18, 0.24, 0.48) * 0.65;
+
+    let rim_dir = normalize(vec3<f32>(-0.25, 0.28, -0.92));
+    let rim_col = vec3<f32>(0.85, 0.045, 0.075) * u.params_b.y;
+
+    let ndv = clamp(dot(n, v), 0.0, 1.0);
+    let fresnel = pow(1.0 - ndv, 3.2);
+
+    var albedo = vec3<f32>(0.68, 0.42, 0.10);
+    var spec_pow = 56.0;
+    var spec_strength = 1.0;
+    var emissive = vec3<f32>(0.0);
+    var metallic = 0.0;
+
+    if (mat < 0.5) {
+        // 0: Rich antique hammered gold (true linear RGB)
+        let patina = 0.86 + 0.14 * sin(inp.uv.x * 28.0 + inp.uv.y * 16.0);
+        albedo = vec3<f32>(0.76, 0.46, 0.11) * patina;
+        spec_pow = 72.0;
+        spec_strength = 1.85;
+        metallic = 0.88;
+        emissive = vec3<f32>(0.14, 0.07, 0.01) * u.params_a.z * (1.0 - u.params_a.w);
+    } else if (mat < 1.5) {
+        // 1: Deep obsidian velvet cloak & hair
+        albedo = vec3<f32>(0.008, 0.004, 0.007);
+        spec_pow = 28.0;
+        spec_strength = 0.25;
+        // Faint crimson-velvet grazing rim
+        emissive = vec3<f32>(0.032, 0.003, 0.006) * pow(1.0 - ndv, 2.8);
+    } else if (mat < 2.5) {
+        // 2: Deep glossy crimson blood liquid with multi-octave ripple normal
+        let ag = u.params_a.y;
+        let p = inp.world_pos.xz;
+        let r = length(p);
+        let w_speed = 3.2 + ag * 5.2;
+        let w_amp = 0.14 + ag * 0.34;
+        let dx = cos(r * 26.0 - t * w_speed) * w_amp + cos(p.x * 18.0 + t * 2.9) * (w_amp * 0.5);
+        let dz = sin(r * 26.0 - t * w_speed) * w_amp + sin(p.y * 20.0 - t * 2.3) * (w_amp * 0.5);
+        n = normalize(vec3<f32>(-dx, 1.0, -dz));
+
+        let ndv_l = clamp(dot(n, v), 0.0, 1.0);
+        let fr_l = pow(1.0 - ndv_l, 2.6);
+        let deep = vec3<f32>(0.085, 0.0012, 0.0028);
+        let bright = vec3<f32>(0.42, 0.006, 0.012);
+        let wave = 0.5 + 0.5 * sin(r * 22.0 - t * w_speed);
+        albedo = mix(deep, bright, clamp(wave * 0.65 + (1.0 - r * 1.4) * 0.35, 0.0, 1.0));
+        spec_pow = 128.0;
+        spec_strength = 2.6;
+        // Deep wine-crimson subsurface luminescence (NOT pink!)
+        emissive = vec3<f32>(0.16, 0.0025, 0.0045) * (0.45 + 0.55 * ag)
+                 + vec3<f32>(0.48, 0.06, 0.02) * fr_l * 0.45
+                 + vec3<f32>(0.55, 0.10, 0.02) * u.params_a.z * 0.55;
+    } else if (mat < 3.5) {
+        // 3: Deep oxblood ruby cabochon / crimson velvet lining
+        albedo = vec3<f32>(0.18, 0.003, 0.008);
+        spec_pow = 120.0;
+        spec_strength = 2.2;
+        emissive = vec3<f32>(0.10, 0.001, 0.003) * (0.5 + 0.8 * fresnel);
+    } else if (mat < 4.5) {
+        // 4: Carved pale gothic marble / vampire porcelain skin
+        albedo = vec3<f32>(0.38, 0.33, 0.34);
+        spec_pow = 36.0;
+        spec_strength = 0.36;
+        emissive = vec3<f32>(0.045, 0.004, 0.008) * (fresnel * (0.25 + 0.95 * u.params_a.x));
+    } else if (mat < 5.5) {
+        // 5: Vampire glowing crimson -> molten amber eye slit/iris
+        let eg = u.params_a.z;
+        let pulse = 0.88 + 0.12 * sin(t * 5.2);
+        albedo = vec3<f32>(0.65, 0.015, 0.02);
+        spec_pow = 128.0;
+        spec_strength = 2.4;
+        let core = vec3<f32>(1.0, 0.04, 0.02) * (eg * pulse * 2.1);
+        let amber = vec3<f32>(1.0, 0.45, 0.04) * (pow(eg, 2.2) * 0.95);
+        emissive = vec3<f32>(0.03, 0.001, 0.002) + core + amber;
+    } else if (mat < 6.5) {
+        // 6: Golden candle ember mote / completion flourish halo
+        let pulse = 0.72 + 0.28 * sin(t * 6.0 + inp.uv.x * 12.0);
+        albedo = vec3<f32>(0.95, 0.56, 0.12);
+        emissive = vec3<f32>(0.95, 0.48, 0.08) * (0.95 * pulse + u.params_a.z * 0.8);
+    } else {
+        // 7: Dark burnished silver filigree / tiara / fangs
+        albedo = vec3<f32>(0.54, 0.56, 0.62);
+        spec_pow = 84.0;
+        spec_strength = 1.6;
+        metallic = 0.90;
+    }
+
+    let h_key = normalize(key_dir + v);
+    let h_fill = normalize(fill_dir + v);
+    let ndl_key = clamp(dot(n, key_dir), 0.0, 1.0);
+    let ndl_fill = clamp(dot(n, fill_dir), 0.0, 1.0);
+    let ndl_rim = clamp(dot(n, rim_dir), 0.0, 1.0);
+    let spec_k = pow(clamp(dot(n, h_key), 0.0, 1.0), spec_pow) * spec_strength;
+    let spec_f = pow(clamp(dot(n, h_fill), 0.0, 1.0), spec_pow * 0.6) * (spec_strength * 0.30);
+
+    let spec_tint = mix(vec3<f32>(1.0), albedo, metallic);
+    let ambient = albedo * 0.075;
+    let diffuse = albedo * (ndl_key * key_col + ndl_fill * fill_col) * (1.0 - metallic * 0.58);
+    let specular = spec_tint * (spec_k * key_col + spec_f * fill_col);
+    let rim = (rim_col * (0.20 + 0.80 * ndl_rim) + key_col * 0.12) * fresnel * (0.55 + 0.65 * metallic);
+
+    var color = ambient + diffuse + specular + rim + emissive;
+    color = color / (vec3<f32>(1.0) + color * 0.55);
+    return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+}

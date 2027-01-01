@@ -1,0 +1,14 @@
+Package {
+    name: "lilith"
+    entry: "lilith.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["lilith_r3d_*", "lilith_dl_*"]
+        windows: Link {
+            c_sources: ["bridges/rust/r3d_bridge.c", "bridges/rust/dl_bridge.c"]
+            include_dirs: ["bridges/rust"]
+        }
+    } }
+}

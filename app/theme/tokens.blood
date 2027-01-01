@@ -1,0 +1,50 @@
+/// Lilith M1 gothic cathedral design tokens.
+/// All colors are encoded in sRGB via `ui.Color.srgb` (stored linear internally by `pkg/ui`).
+namespace lilith
+
+// Core architectural surfaces (black marble, dark stone, oxblood velvet)
+pub fn c_void() -> ui.Color { ui.Color.srgb(9u8, 6u8, 9u8, 1.0) }
+pub fn c_obsidian() -> ui.Color { ui.Color.srgb(15u8, 10u8, 13u8, 1.0) }
+pub fn c_chrome() -> ui.Color { ui.Color.srgb(20u8, 12u8, 16u8, 0.98) }
+pub fn c_rail() -> ui.Color { ui.Color.srgb(18u8, 11u8, 14u8, 0.98) }
+pub fn c_stone() -> ui.Color { ui.Color.srgb(25u8, 17u8, 21u8, 0.96) }
+pub fn c_stone_hi() -> ui.Color { ui.Color.srgb(36u8, 23u8, 28u8, 0.98) }
+pub fn c_row_alt() -> ui.Color { ui.Color.srgb(21u8, 14u8, 18u8, 0.72) }
+pub fn c_tray() -> ui.Color { ui.Color.srgb(18u8, 9u8, 12u8, 0.98) }
+
+// Velvet / crimson / oxblood accents
+pub fn c_oxblood() -> ui.Color { ui.Color.srgb(84u8, 16u8, 26u8, 0.96) }
+pub fn c_oxblood_hi() -> ui.Color { ui.Color.srgb(118u8, 24u8, 36u8, 0.98) }
+pub fn c_crimson() -> ui.Color { ui.Color.srgb(176u8, 30u8, 44u8, 1.0) }
+pub fn c_crimson_glow() -> ui.Color { ui.Color.srgb(220u8, 52u8, 64u8, 0.85) }
+pub fn c_crimson_dim() -> ui.Color { ui.Color.srgb(92u8, 18u8, 28u8, 0.55) }
+
+// Antique gold & silver metalwork
+pub fn c_gold() -> ui.Color { ui.Color.srgb(214u8, 172u8, 98u8, 1.0) }
+pub fn c_gold_hi() -> ui.Color { ui.Color.srgb(242u8, 206u8, 132u8, 1.0) }
+pub fn c_gold_mid() -> ui.Color { ui.Color.srgb(156u8, 120u8, 68u8, 0.88) }
+pub fn c_gold_dim() -> ui.Color { ui.Color.srgb(96u8, 74u8, 44u8, 0.62) }
+pub fn c_gold_hair() -> ui.Color { ui.Color.srgb(74u8, 56u8, 34u8, 0.52) }
+pub fn c_silver() -> ui.Color { ui.Color.srgb(184u8, 188u8, 198u8, 0.90) }
+pub fn c_silver_dim() -> ui.Color { ui.Color.srgb(122u8, 120u8, 132u8, 0.65) }
+
+// Typography inks (high contrast parchment for filenames & paths)
+pub fn c_parchment() -> ui.Color { ui.Color.srgb(240u8, 229u8, 210u8, 1.0) }
+pub fn c_ink() -> ui.Color { ui.Color.srgb(220u8, 208u8, 190u8, 1.0) }
+pub fn c_muted() -> ui.Color { ui.Color.srgb(162u8, 142u8, 136u8, 1.0) }
+pub fn c_dim() -> ui.Color { ui.Color.srgb(118u8, 98u8, 96u8, 1.0) }
+
+// Semantic statuses
+pub fn c_emerald() -> ui.Color { ui.Color.srgb(76u8, 168u8, 120u8, 1.0) }
+pub fn c_amber() -> ui.Color { ui.Color.srgb(224u8, 166u8, 72u8, 1.0) }
+
+// Layout dimensions (logical pt)
+pub const RAIL_W: f32 = 204.0
+pub const INSPECTOR_W: f32 = 256.0
+pub const TOP_CHROME_H: f32 = 46.0
+pub const NAV_ROW_H: f32 = 40.0
+pub const TOOLBAR_H: f32 = 38.0
+pub const TRAY_H: f32 = 54.0
+pub const RADIUS_SM: f32 = 4.0
+pub const RADIUS_MD: f32 = 7.0
+pub const RADIUS_LG: f32 = 9.0

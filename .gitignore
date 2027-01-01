@@ -1,0 +1,12 @@
+Lilith_Project_Blueprint_and_POC_Roadmap.docx
+*.exe
+*.pdb
+*.obj
+*.lib
+*.exp
+*.bmp
+build/
+out/
+target/
+engines/renderer-wgpu/target/
+*.dll

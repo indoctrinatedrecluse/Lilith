@@ -1,0 +1,556 @@
+/// Lilith entrypoint — boots the Win32 + D3D12 + DirectWrite Cathedral Shell with:
+/// - Dual Rust/wgpu 3D external textures (`UI_CAP_EXTERNAL_TEX` slots 1 & 2)
+/// - Blood-side Animation Director consuming normalized `OperationEvent`s
+/// - V filesystem engine (`lilith-fs-v.exe`) over versioned JSON-lines IPC (`shared/protocol/v1.md`)
+namespace lilith
+
+pub const WIN_W: u64 = 1280u64
+pub const WIN_H: u64 = 760u64
+
+fn write_bmp_bgra(path: str, bgra: buf<u8>, w: u64, h: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let pixel_bytes = w * h * 4u64
+    let file_size = 54u64 + pixel_bytes
+    let out = std.bytes.Bytes.with_capacity(file_size)
+    out.push_byte(66u8)
+    out.push_byte(77u8)
+    out.push_u32_le(file_size.to_u32())
+    out.push_u32_le(0u32)
+    out.push_u32_le(54u32)
+    out.push_u32_le(40u32)
+    out.push_u32_le(w.to_u32())
+    out.push_u32_le(std.u32.MAX - h.to_u32() + 1u32)
+    out.push_u16_le(1u16)
+    out.push_u16_le(32u16)
+    out.push_u32_le(0u32)
+    out.push_u32_le(pixel_bytes.to_u32())
+    out.push_u32_le(2835u32)
+    out.push_u32_le(2835u32)
+    out.push_u32_le(0u32)
+    out.push_u32_le(0u32)
+    out.push_bytes(bgra.view_of())
+    std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))?
+}
+
+fn log(msg: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out(msg)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln(msg) }
+}
+
+fn log_err(msg: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(msg)
+}
+
+fn read_r3d_backend(handle: u64) -> str needs { R3d } {
+    let buf_b: buf<u8> = std.buf.filled<u8>(128u64, 0u8)
+    let n = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut buf_b, 0u64, 128u64)
+        R3d.get_backend(handle, mut dst, 128u64)
+    }
+    if n == 0u64 { return "wgpu (unknown)" }
+    let s = ""
+    try { s = std.text.from_utf8_slice(std.buf.slice_u8_mut(mut buf_b, 0u64, n))? } catch { std.Malformed { .. } => s = "wgpu" }
+    s
+}
+
+fn render_chalice_frame(
+    r3d_h: u64,
+    d: DirectorState,
+    mut px: buf<u8>,
+    mut zbuf: buf<f32>,
+) -> u64 needs { R3d } {
+    let t0 = std.perf.now_ns()
+    if r3d_h != 0u64 {
+        let total = TEX_W * TEX_H * 4u64
+        let ok = {
+            let dst: [u8] = std.buf.slice_u8_mut(mut px, 0u64, total)
+            R3d.draw_chalice(r3d_h, d.chalice_yaw, d.chalice_fill, d.chalice_agitation, d.chalice_glow, d.elapsed_s, mut dst, total)
+        }
+        if ok == 0 {
+            render_chalice_3d(mut px, mut zbuf, d.chalice_yaw, d.chalice_fill, d.elapsed_s)
+        }
+    } else {
+        render_chalice_3d(mut px, mut zbuf, d.chalice_yaw, d.chalice_fill, d.elapsed_s)
+    }
+    (std.perf.now_ns() - t0) / 1000u64
+}
+
+fn render_vampire_frame(
+    r3d_h: u64,
+    d: DirectorState,
+    mut px: buf<u8>,
+) -> u64 needs { R3d } {
+    let t0 = std.perf.now_ns()
+    if r3d_h != 0u64 {
+        let total = TEX_W * TEX_H * 4u64
+        let _ = {
+            let dst: [u8] = std.buf.slice_u8_mut(mut px, 0u64, total)
+            R3d.draw_vampire(
+                r3d_h,
+                d.vampire_awaken,
+                d.vampire_breath_phase,
+                d.vampire_eyelid,
+                d.vampire_head_pitch,
+                d.vampire_eye_glow,
+                d.vampire_sway,
+                d.elapsed_s,
+                mut dst,
+                total,
+            )
+        }
+    }
+    (std.perf.now_ns() - t0) / 1000u64
+}
+
+fn wants_chalice_live(s: State) -> bool {
+    if s.anim_mode != AnimIntensity.Full { return false }
+    if s.workspace == Workspace.Hunt { return true }
+    if s.workspace == Workspace.Vault && s.show_inspector {
+        match find_entry_ix(s, s.selected_id) {
+            .Some(ix) => {
+                let id = s.entries[ix].id
+                return s.entries[ix].is_relic_3d && id != 109u64 && id != 130u64 && id != 131u64
+            }
+            .None => return false
+        }
+    }
+    false
+}
+
+fn wants_vampire_live(s: State) -> bool {
+    if s.anim_mode != AnimIntensity.Full { return false }
+    if s.workspace == Workspace.Rituals { return true }
+    if s.workspace == Workspace.Vault && s.show_inspector {
+        return s.selected_id == 109u64 || s.selected_id == 130u64 || s.selected_id == 131u64
+    }
+    false
+}
+
+fn load_real_dir(mut s: State, target: str, push_hist: bool) needs { std.sys.Process } {
+    let res = fs_list_dir(s.fs_exe, target, 1000u64)
+    if !res.ok {
+        s.status_msg = "V engine error: ${res.error}"
+        return
+    }
+    s.current_path = res.path.clone()
+    s.parent_path = res.parent
+    s.entries = move res.entries
+    s.all_selected = false
+    s.search = ""
+    let vis = visible_entries(s)
+    s.selected_id = if vis.len() > 0u64 { s.entries[vis[0]].id } else { 0u64 }
+    if push_hist {
+        let keep = s.path_history_ix + 1u64
+        let nh: Vec<str> = []
+        let lim = std.num.min(keep, s.path_history.len())
+        for i in 0u64..lim {
+            nh.push(s.path_history[i].clone())
+        }
+        nh.push(res.path.clone())
+        s.path_history = move nh
+        s.path_history_ix = s.path_history.len() - 1u64
+    }
+    let count = s.entries.len()
+    s.status_msg = "V engine: $count items in ${s.current_path}"
+}
+
+fn process_pending_fs(mut s: State) -> bool needs { std.sys.Process } {
+    if !s.fs_mode || s.pending_fs_cmd.len() == 0u64 { return false }
+    let cmd = s.pending_fs_cmd.clone()
+    let arg = s.pending_fs_arg.clone()
+    let arg2 = s.pending_fs_arg2.clone()
+    s.pending_fs_cmd = ""
+    s.pending_fs_arg = ""
+    s.pending_fs_arg2 = ""
+
+    if cmd == "list" {
+        let is_hist = arg2 == "hist"
+        load_real_dir(mut s, arg, !is_hist)
+        return true
+    } else if cmd == "mkdir" {
+        let r = fs_mkdir(s.fs_exe, arg)
+        s.status_msg = if r.ok { r.message } else { "mkdir failed: ${r.message}" }
+        load_real_dir(mut s, s.current_path.clone(), false)
+        return true
+    } else if cmd == "delete" {
+        let r = fs_delete(s.fs_exe, arg)
+        s.status_msg = if r.ok { r.message } else { "delete failed: ${r.message}" }
+        load_real_dir(mut s, s.current_path.clone(), false)
+        return true
+    } else if cmd == "copy" {
+        let r = fs_copy(s.fs_exe, arg, arg2)
+        for i in 0u64..r.events.len() {
+            director_apply_event(mut s.director, r.events[i])
+        }
+        let next_rits: Vec<RitualItem> = [
+            RitualItem {
+                id: s.next_id,
+                verb: "COPY",
+                detail: "$arg  ->  $arg2",
+                status: if r.ok { "Completed (${r.events.len()} events)" } else { "Failed" },
+                pct: if r.ok { 1.0 } else { 0.0 },
+            },
+        ]
+        s.next_id += 1u64
+        for i in 0u64..std.num.min(4u64, s.rituals.len()) {
+            next_rits.push(s.rituals[i].clone())
+        }
+        s.rituals = move next_rits
+        s.status_msg = if r.ok { "Copied via V engine (${r.events.len()} IPC events)" } else { "Copy failed: ${r.message}" }
+        load_real_dir(mut s, s.current_path.clone(), false)
+        return true
+    }
+    false
+}
+
+fn process_pending_dl(mut s: State) needs { Dl } {
+    if s.dl_handle == 0u64 || s.pending_dl_cmd.len() == 0u64 { return }
+    let cmd = s.pending_dl_cmd.clone()
+    s.pending_dl_cmd = ""
+    if cmd == "download_start" {
+        let op = s.dl_next_operation
+        s.dl_next_operation += 1u64
+        let dir = if s.user_home.len() > 0u64 { join_win_path(s.user_home, "Downloads") } else { "downloads" }
+        let path = join_win_path(dir, "Lilith-${op}.download")
+        if dl_send_start(s.dl_handle, op, s.dl_url, path) {
+            s.dl_active_operation = op
+            s.dl_destination = path.clone()
+            let d = s.downloads[0].clone()
+            d.id = op
+            d.filename = s.dl_url.clone()
+            d.progress = 0.0
+            d.paused = false
+            d.done = false
+            d.speed_label = "Connecting..."
+            d.size_label = "Waiting for server"
+            d.eta_label = "Estimating"
+            let _ = replace_download(mut s.downloads, 0u64, move d)
+            s.status_msg = "Rust download accepted: ${path}"
+        } else { s.status_msg = "Could not send download request to Rust engine" }
+    } else {
+        let req_id = s.dl_next_operation
+        s.dl_next_operation += 1u64
+        if !dl_send_control(s.dl_handle, req_id, s.pending_dl_operation, cmd) {
+            s.status_msg = "Could not send transfer control request"
+        }
+    }
+}
+
+fn poll_download_events(mut s: State) needs { Dl, std.sys.Process } {
+    if s.dl_handle == 0u64 { return }
+    let raw_buf: buf<u8> = std.buf.filled<u8>(8192u64, 0u8)
+    loop {
+        let n = dl_read_line(s.dl_handle, mut raw_buf)
+        if n == 0u64 { break }
+        let line = ""
+        try { line = std.text.from_utf8_slice(std.buf.slice_u8_mut(mut raw_buf, 0u64, n))? } catch { std.Malformed { .. } => continue }
+        try {
+            let b = std.bytes.of_str(line)
+            let c = std.json.Cursor.new(b.view_of())
+            let ty = c.str_or("type", "")?
+            if ty == "event" {
+                let op_id = c.u64_or("operation_id", 0u64)?
+                let phase_s = c.str_or("phase", "running")?
+                let done = c.u64_or("completed_units", 0u64)?
+                let total = c.u64_or("total_units", 0u64)?
+                let rate = c.u64_or("rate_bps", 0u64)?
+                let code = c.str_or("error_code", "")?
+                let ph = parse_phase(phase_s)
+                director_apply_event(mut s.director, OperationEvent {
+                    operation_id: op_id, kind: OpKind.Download, phase: ph,
+                    completed_units: done, total_units: total, rate_bps: rate,
+                    timestamp_ns: c.u64_or("timestamp_ms", 0u64)? * 1000000u64,
+                    error_code: if code.len() > 0u64 { 1u32 } else { 0u32 },
+                })
+                let d = s.downloads[0].clone()
+                d.id = op_id
+                if total > 0u64 { d.progress = std.num.min(done.to_f32() / total.to_f32(), 1.0) }
+                else if phase_s == "completed" { d.progress = 1.0 }
+                d.paused = phase_s == "paused"
+                d.done = phase_s == "completed"
+                d.speed_label = if rate > 0u64 { "${format_bytes(rate)}/s" } else if d.paused { "Paused" } else { d.speed_label }
+                d.size_label = if total > 0u64 { "${format_bytes(done)} / ${format_bytes(total)}" } else { "${format_bytes(done)} transferred" }
+                if rate > 0u64 && total > done { d.eta_label = "ETA ${((total - done) / rate)} s" }
+                else if d.done { d.eta_label = "Complete" }
+                else if phase_s == "failed" { d.eta_label = "Failed: ${code}" }
+                else if phase_s == "cancelled" { d.eta_label = "Cancelled" }
+                let _ = replace_download(mut s.downloads, 0u64, move d)
+                s.status_msg = "Download ${phase_s}: ${format_bytes(done)}"
+                if phase_s == "completed" || phase_s == "failed" || phase_s == "cancelled" {
+                    s.dl_active_operation = 0u64
+                }
+                if phase_s == "completed" && s.fs_mode && s.current_path == join_win_path(s.user_home, "Downloads") {
+                    load_real_dir(mut s, s.current_path.clone(), false)
+                }
+            } else if ty == "error" {
+                let msg = c.str_or("message", "download engine error")?
+                s.status_msg = "Download error: ${msg}"
+            }
+        } catch { std.json.Bad { .. } => s.status_msg = "Malformed Rust download event" }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    provide { ui.WindowHost, R3d, Dl } {
+        run_shell()
+    }
+}
+
+fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    let max_frames: u64 = 0u64
+    let save_bmp: str = ""
+    let init_ws = Workspace.Vault
+    let init_view = ViewMode.Grid
+    let init_sel: u64 = 0u64
+    let init_awaken: i64 = -1
+    let init_fill: i64 = -1
+    let init_glow: i64 = -1
+    let init_path: str = "D:\\Projects\\Lilith"
+    let force_sample = false
+
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--frames" && i + 1u64 < args.len() {
+            max_frames = std.num.parse_u64(args[i + 1u64]) ?? 0u64
+            i += 2u64
+        } else if a == "--bmp" && i + 1u64 < args.len() {
+            save_bmp = args[i + 1u64]
+            i += 2u64
+        } else if a == "--workspace" && i + 1u64 < args.len() {
+            let ws = args[i + 1u64]
+            if ws == "hunt" { init_ws = Workspace.Hunt }
+            else if ws == "rituals" { init_ws = Workspace.Rituals }
+            else if ws == "sanctum" { init_ws = Workspace.Sanctum }
+            else { init_ws = Workspace.Vault }
+            i += 2u64
+        } else if a == "--view" && i + 1u64 < args.len() {
+            let vm = args[i + 1u64]
+            if vm == "details" { init_view = ViewMode.Details } else { init_view = ViewMode.Grid }
+            i += 2u64
+        } else if a == "--select" && i + 1u64 < args.len() {
+            init_sel = std.num.parse_u64(args[i + 1u64]) ?? 0u64
+            i += 2u64
+        } else if a == "--path" && i + 1u64 < args.len() {
+            init_path = args[i + 1u64]
+            i += 2u64
+        } else if a == "--sample" {
+            force_sample = true
+            i += 1u64
+        } else if a == "--awaken" && i + 1u64 < args.len() {
+            init_awaken = std.num.parse_i64(args[i + 1u64]) ?? -1
+            i += 2u64
+        } else if a == "--fill" && i + 1u64 < args.len() {
+            init_fill = std.num.parse_i64(args[i + 1u64]) ?? -1
+            i += 2u64
+        } else if a == "--glow" && i + 1u64 < args.len() {
+            init_glow = std.num.parse_i64(args[i + 1u64]) ?? -1
+            i += 2u64
+        } else {
+            i += 1u64
+        }
+    }
+
+    let sh = ui.Window.open(WIN_W.to_f32(), WIN_H.to_f32(), "Lilith — The Crimson Vault", .Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() {
+        log_err("FAILED: ui.Window.open returned closed window")
+        return 2u8
+    }
+
+    let font_ok = sh.font(ui.FACE_USER, "Palatino Linotype", 2u8)
+    if !font_ok { font_ok = sh.font(ui.FACE_USER, "Georgia", 2u8) }
+    if !font_ok { font_ok = sh.font(ui.FACE_USER, "Segoe UI", 2u8) }
+
+    let r3d_h = R3d.open(TEX_W.to_u32(), TEX_H.to_u32())
+    defer R3d.close(r3d_h)
+    let backend = if r3d_h != 0u64 { read_r3d_backend(r3d_h) } else { "Fallback CPU" }
+    log("Lilith M3 3D backend: $backend\n")
+
+    let slot_ch = ui.ExternalSlot { raw: 1u32 }
+    let slot_vp = ui.ExternalSlot { raw: 2u32 }
+    let has_ext = sh.has_cap(ui.CAP_EXTERNAL_TEX)
+    let tex_ch = if has_ext { ui.ImageId.external(slot_ch) } else { ui.ImageId.none() }
+    let tex_vp = if has_ext { ui.ImageId.external(slot_vp) } else { ui.ImageId.none() }
+
+    let ch_px: buf<u8> = std.buf.filled<u8>(TEX_W * TEX_H * 4u64, 0u8)
+    let vp_px: buf<u8> = std.buf.filled<u8>(TEX_W * TEX_H * 4u64, 0u8)
+    let zbuf: buf<f32> = std.buf.filled<f32>(TEX_W * TEX_H, 100.0)
+
+    let state = initial_state(tex_ch, tex_vp)
+    state.r3d_backend = backend
+    state.r3d_active = r3d_h != 0u64
+    state.workspace = init_ws
+    state.view_mode = init_view
+    state.user_home = std.sys.Env.var("USERPROFILE") ?? ""
+
+    // Activate V filesystem engine unless --sample or engine binary missing
+    let fs_exe = if force_sample { "" } else { find_fs_engine() }
+    if fs_exe.len() > 0u64 {
+        state.fs_mode = true
+        state.fs_exe = fs_exe.clone()
+        let real_drives = fs_drives(fs_exe)
+        if real_drives.len() > 0u64 {
+            state.drives = move real_drives
+        }
+        load_real_dir(mut state, init_path, true)
+        log("Lilith M3 V engine active: ${state.current_path} (${state.entries.len()} entries)\n")
+    } else {
+        log("Lilith M3 running with sample VFS\n")
+    }
+    let dl_exe = find_dl_engine()
+    if dl_exe.len() > 0u64 {
+        state.dl_handle = dl_open(dl_exe)
+        if state.dl_handle != 0u64 { log("Lilith M4 Rust HTTP engine active\n") }
+    }
+    defer Dl.close(state.dl_handle)
+    if init_sel > 0u64 { state.selected_id = init_sel }
+
+    if init_awaken >= 0 {
+        let lv = (init_awaken.to_f32()) / 100.0
+        state.director.vampire_target_awaken = lv
+        state.director.vampire_awaken = lv
+        state.director.vampire_eyelid = dir_clamp01((lv - 0.12) / 0.62)
+        state.director.vampire_eye_glow = dir_clamp01((lv - 0.20) / 0.65)
+        state.director.vampire_head_pitch = -0.06 * lv
+    }
+    if init_fill >= 0 {
+        let fv = (init_fill.to_f32()) / 100.0
+        state.director.chalice_target_fill = fv
+        state.director.chalice_fill = fv
+        state.chalice_progress = fv
+    }
+    if init_glow >= 0 {
+        let gv = (init_glow.to_f32()) / 100.0
+        state.director.chalice_glow = gv
+        state.director.chalice_complete_hold = gv * 2.4
+    }
+
+    state.last_raster_us = render_chalice_frame(r3d_h, state.director, mut ch_px, mut zbuf)
+    state.last_vampire_us = render_vampire_frame(r3d_h, state.director, mut vp_px)
+    let up0 = std.perf.now_ns()
+    if has_ext {
+        let _ = sh.upload_external(slot_ch, ch_px.view_of(), TEX_W, TEX_H, ui.PixelOrder.Bgra8)
+        let _ = sh.upload_external(slot_vp, vp_px.view_of(), TEX_W, TEX_H, ui.PixelOrder.Bgra8)
+    }
+    state.last_upload_us = (std.perf.now_ns() - up0) / 1000u64
+    state.frames = 1u64
+
+    let w = ui.Scene.open<Msg>(512, WIN_W.to_f32(), WIN_H.to_f32())
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let text = ui.OutlineText { advance: 6.8 }
+
+    w.input_with(mut state, .Tick { now_ns: 500000000u64 }, shell_draw, shell_on)
+    let init_kind = w.step_host_with(state, mut sh, shell_draw)
+    if !(init_kind is ui.engine.FrameKind.Idle) {
+        let _ = sh.present_offscreen(mut w, init_kind, w.wants_frame())
+        if save_bmp.len() > 0u64 {
+            let sz = sh.pixel_size()
+            if !sz.is_empty() {
+                let total = sz.byte_len()
+                let bgra: buf<u8> = std.buf.filled<u8>(total, 0u8)
+                let got = {
+                    let dst: [u8] = std.buf.slice_u8_mut(mut bgra, 0u64, total)
+                    sh.read_pixels(mut dst)
+                }
+                if got == total {
+                    try {
+                        write_bmp_bgra(save_bmp, bgra, sz.w.to_u64(), sz.h.to_u64())?
+                        log("saved ${sz.w}x${sz.h} frame to $save_bmp\n")
+                    } catch {
+                        std.sys.IoError { .. } => log_err("FAILED: could not save $save_bmp")
+                    }
+                }
+            }
+        }
+        let _ = sh.present(mut w, init_kind, w.wants_frame())
+    }
+
+    let open = true
+    let prev_ns = std.perf.now_ns()
+    while open && (max_frames == 0u64 || state.frames < max_frames) {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs_with(12u64, mut into, mut w, mut state, text, shell_draw, shell_on)
+        }
+        if !open { break }
+
+        if process_pending_fs(mut state) {
+            w.invalidate()
+        }
+        process_pending_dl(mut state)
+        poll_download_events(mut state)
+
+        let now_ns = std.perf.now_ns()
+        let dt_s = ((now_ns - prev_ns).to_f32()) / 1000000000.0
+        prev_ns = now_ns
+
+        let dl_running = state.downloads.len() > 0u64 && !state.downloads[0].paused && !state.downloads[0].done
+        let rit_running = state.director.vampire_target_awaken > 0.15 && state.director.vampire_target_awaken < 0.99
+        director_step(mut state.director, dt_s, dl_running, rit_running)
+
+        if dl_running && state.anim_mode == AnimIntensity.Full {
+            state.chalice_progress += dt_s * 0.045
+            if state.chalice_progress >= 1.0 {
+                state.chalice_progress = 1.0
+                director_apply_event(mut state.director, OperationEvent {
+                    operation_id: 1u64,
+                    kind: OpKind.Download,
+                    phase: OpPhase.Completed,
+                    completed_units: 1000u64,
+                    total_units: 1000u64,
+                    rate_bps: 0u64,
+                    timestamp_ns: now_ns,
+                    error_code: 0u32,
+                })
+                let d = state.downloads[0].clone()
+                d.progress = 1.0
+                d.done = true
+                let _ = replace_download(mut state.downloads, 0u64, move d)
+            } else {
+                director_apply_event(mut state.director, OperationEvent {
+                    operation_id: 1u64,
+                    kind: OpKind.Download,
+                    phase: OpPhase.Running,
+                    completed_units: (state.chalice_progress * 1000.0).to_u64(),
+                    total_units: 1000u64,
+                    rate_bps: 19293798u64,
+                    timestamp_ns: now_ns,
+                    error_code: 0u32,
+                })
+                let d = state.downloads[0].clone()
+                d.progress = state.chalice_progress
+                let _ = replace_download(mut state.downloads, 0u64, move d)
+            }
+        }
+
+        let ch_live = wants_chalice_live(state)
+        let vp_live = wants_vampire_live(state)
+        if ch_live || vp_live {
+            if ch_live {
+                state.last_raster_us = render_chalice_frame(r3d_h, state.director, mut ch_px, mut zbuf)
+                if has_ext {
+                    let ut0 = std.perf.now_ns()
+                    let _ = sh.upload_external(slot_ch, ch_px.view_of(), TEX_W, TEX_H, ui.PixelOrder.Bgra8)
+                    state.last_upload_us = (std.perf.now_ns() - ut0) / 1000u64
+                }
+            }
+            if vp_live {
+                state.last_vampire_us = render_vampire_frame(r3d_h, state.director, mut vp_px)
+                if has_ext {
+                    let ut0 = std.perf.now_ns()
+                    let _ = sh.upload_external(slot_vp, vp_px.view_of(), TEX_W, TEX_H, ui.PixelOrder.Bgra8)
+                    state.last_upload_us = (std.perf.now_ns() - ut0) / 1000u64
+                }
+            }
+            w.invalidate()
+        }
+
+        state.frames += 1u64
+        let kind = w.step_host_with(state, mut sh, shell_draw)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
+    }
+    log("Lilith M3 exited cleanly (${state.frames} frames)\n")
+    sh.close()
+    0u8
+}

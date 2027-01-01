@@ -1,0 +1,18 @@
+[package]
+name = "lilith-renderer-wgpu"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "lilith_r3d"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wgpu = "31.0.1"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+glam = "0.34.4"
+pollster = "1.0.3"
+
+[[example]]
+name = "preview"
+path = "examples/preview.rs"

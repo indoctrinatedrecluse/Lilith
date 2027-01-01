@@ -1,0 +1,741 @@
+/// Lilith M1 Cathedral Shell — top chrome, nav row + breadcrumbs + search, command toolbar,
+/// left rail, single-pane workspace surface, persistent bottom download tray, and state reducer.
+namespace lilith
+
+fn push_nav(mut s: State, loc_id: u64) {
+    if loc_id == s.current_loc { return }
+    let keep = s.history_ix + 1u64
+    let next_hist: Vec<u64> = []
+    let lim = std.num.min(keep, s.history.len())
+    for i in 0u64..lim {
+        next_hist.push(s.history[i])
+    }
+    next_hist.push(loc_id)
+    s.history = move next_hist
+    s.history_ix = s.history.len() - 1u64
+    s.current_loc = loc_id
+    s.all_selected = false
+    s.search = ""
+    let vis = visible_entries(s)
+    s.selected_id = if vis.len() > 0u64 { s.entries[vis[0]].id } else { 0u64 }
+    s.workspace = Workspace.Vault
+    match find_location_ix(s, loc_id) {
+        .Some(ix) => s.status_msg = "Opened ${s.locations[ix].path}"
+        .None => s.status_msg = "Opened location"
+    }
+}
+
+fn queue_nav_path(mut s: State, move path: str) {
+    if path.len() == 0u64 { return }
+    s.pending_fs_cmd = "list"
+    s.pending_fs_arg = move path
+    s.workspace = Workspace.Vault
+}
+
+pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        Msg.SetWorkspace { ws } => {
+            s.workspace = ws
+            s.status_msg = match ws {
+                Workspace.Vault => "Workspace: The Vault"
+                Workspace.Hunt => "Workspace: The Hunt (Downloads)"
+                Workspace.Rituals => "Workspace: The Rituals (Operations)"
+                Workspace.Sanctum => "Workspace: The Sanctum (Preferences)"
+            }
+        }
+        Msg.Navigate { loc_id } => push_nav(mut s, loc_id)
+        Msg.NavigatePath { path } => {
+            if s.fs_mode {
+                queue_nav_path(mut s, move path)
+            }
+        }
+        Msg.GoBack => {
+            if s.fs_mode {
+                if s.path_history_ix > 0u64 {
+                    s.path_history_ix -= 1u64
+                    s.pending_fs_cmd = "list"
+                    s.pending_fs_arg = s.path_history[s.path_history_ix].clone()
+                    s.pending_fs_arg2 = "hist"
+                    s.workspace = Workspace.Vault
+                }
+            } else if s.history_ix > 0u64 {
+                s.history_ix -= 1u64
+                s.current_loc = s.history[s.history_ix]
+                s.all_selected = false
+                s.workspace = Workspace.Vault
+                s.status_msg = "Navigated back"
+            }
+        }
+        Msg.GoForward => {
+            if s.fs_mode {
+                if s.path_history_ix + 1u64 < s.path_history.len() {
+                    s.path_history_ix += 1u64
+                    s.pending_fs_cmd = "list"
+                    s.pending_fs_arg = s.path_history[s.path_history_ix].clone()
+                    s.pending_fs_arg2 = "hist"
+                    s.workspace = Workspace.Vault
+                }
+            } else if s.history_ix + 1u64 < s.history.len() {
+                s.history_ix += 1u64
+                s.current_loc = s.history[s.history_ix]
+                s.all_selected = false
+                s.workspace = Workspace.Vault
+                s.status_msg = "Navigated forward"
+            }
+        }
+        Msg.GoUp => {
+            if s.fs_mode {
+                if s.parent_path.len() > 0u64 {
+                    queue_nav_path(mut s, s.parent_path.clone())
+                }
+            } else {
+                match find_location_ix(s, s.current_loc) {
+                    .Some(ix) => {
+                        let p = s.locations[ix].parent_id
+                        if p != 0u64 { push_nav(mut s, p) }
+                    }
+                    .None => ()
+                }
+            }
+        }
+        Msg.Refresh => {
+            if s.fs_mode {
+                s.pending_fs_cmd = "list"
+                s.pending_fs_arg = s.current_path.clone()
+                s.pending_fs_arg2 = "hist"
+            } else {
+                s.status_msg = "Refreshed current location"
+            }
+        }
+        Msg.SetView { mode } => {
+            s.view_mode = mode
+            s.status_msg = match mode {
+                ViewMode.Grid => "View: Grid"
+                ViewMode.Details => "View: Details"
+            }
+        }
+        Msg.CycleSort => {
+            s.sort_field = match s.sort_field {
+                SortField.Name => SortField.Kind
+                SortField.Kind => SortField.Size
+                SortField.Size => SortField.Modified
+                SortField.Modified => SortField.Name
+            }
+            s.status_msg = "Sorted by ${sort_label(s.sort_field)}"
+        }
+        Msg.ToggleInspector => s.show_inspector = !s.show_inspector
+        Msg.SetSearch { text } => {
+            s.search = move text
+            s.all_selected = false
+            let vis = visible_entries(s)
+            s.selected_id = if vis.len() > 0u64 { s.entries[vis[0]].id } else { 0u64 }
+        }
+        Msg.ClearSearch => {
+            s.search = ""
+            s.status_msg = "Search cleared"
+        }
+        Msg.SelectEntry { id } => {
+            let now = std.perf.now_ns()
+            let is_dbl = s.last_click_id == id && (now - s.last_click_ns) < 450000000u64
+            s.last_click_id = id
+            s.last_click_ns = now
+            s.all_selected = false
+            s.selected_id = id
+            if is_dbl {
+                match find_entry_ix(s, id) {
+                    .Some(ix) => {
+                        let is_f = s.entries[ix].kind == EntryKind.Folder
+                        let fp = s.entries[ix].full_path.clone()
+                        let target = s.entries[ix].target_loc
+                        if s.fs_mode && is_f && fp.len() > 0u64 {
+                            queue_nav_path(mut s, move fp)
+                        } else if is_f && target > 0u64 {
+                            push_nav(mut s, target)
+                        } else {
+                            s.status_msg = "Previewing ${s.entries[ix].name}"
+                        }
+                    }
+                    .None => ()
+                }
+            }
+        }
+        Msg.OpenEntry { id } => {
+            match find_entry_ix(s, id) {
+                .Some(ix) => {
+                    let is_f = s.entries[ix].kind == EntryKind.Folder
+                    let fp = s.entries[ix].full_path.clone()
+                    let target = s.entries[ix].target_loc
+                    if s.fs_mode && is_f && fp.len() > 0u64 {
+                        queue_nav_path(mut s, move fp)
+                    } else if is_f && target > 0u64 {
+                        push_nav(mut s, target)
+                    } else {
+                        s.status_msg = "Selected ${s.entries[ix].name}"
+                    }
+                }
+                .None => ()
+            }
+        }
+        Msg.OpenSelected => {
+            match find_entry_ix(s, s.selected_id) {
+                .Some(ix) => {
+                    let is_f = s.entries[ix].kind == EntryKind.Folder
+                    let fp = s.entries[ix].full_path.clone()
+                    let target = s.entries[ix].target_loc
+                    if s.fs_mode && is_f && fp.len() > 0u64 {
+                        queue_nav_path(mut s, move fp)
+                    } else if is_f && target > 0u64 {
+                        push_nav(mut s, target)
+                    } else {
+                        s.status_msg = "Opened ${s.entries[ix].name}"
+                    }
+                }
+                .None => ()
+            }
+        }
+        Msg.SelectAll => {
+            s.all_selected = true
+            s.status_msg = "All visible items selected"
+        }
+        Msg.MoveSel { delta } => {
+            let vis = visible_entries(s)
+            let n = vis.len()
+            if n == 0u64 { return move cmds }
+            let cur_pos: u64 = 0u64
+            for i in 0u64..n {
+                if s.entries[vis[i]].id == s.selected_id { cur_pos = i; break }
+            }
+            let next_i = if delta < 0 {
+                let d = (-delta).to_u64()
+                if cur_pos > d { cur_pos - d } else { 0u64 }
+            } else {
+                let np = cur_pos + delta.to_u64()
+                if np < n { np } else { n - 1u64 }
+            }
+            s.all_selected = false
+            s.selected_id = s.entries[vis[next_i]].id
+        }
+        Msg.ToggleDownloadPause { id } => {
+            for i in 0u64..s.downloads.len() {
+                if s.downloads[i].id == id && !s.downloads[i].done {
+                    let d = s.downloads[i].clone()
+                    d.paused = !d.paused
+                    let _ = replace_download(mut s.downloads, i, move d)
+                }
+            }
+        }
+        Msg.TogglePrimaryDownload => {
+            if s.dl_handle != 0u64 && s.dl_active_operation != 0u64 && !s.downloads[0].done {
+                let primary = s.downloads[0]
+                s.pending_dl_cmd = if primary.paused { "download_resume" } else { "download_pause" }
+                s.pending_dl_operation = s.dl_active_operation
+                return move cmds
+            }
+            if s.downloads.len() > 0u64 && !s.downloads[0].done {
+                let d = s.downloads[0].clone()
+                d.paused = !d.paused
+                let p_now = d.paused
+                let cur_prog = d.progress
+                let _ = replace_download(mut s.downloads, 0u64, move d)
+                let phase = if p_now { OpPhase.Paused } else { OpPhase.Running }
+                director_apply_event(mut s.director, OperationEvent {
+                    operation_id: 1u64,
+                    kind: OpKind.Download,
+                    phase,
+                    completed_units: (cur_prog * 1000.0).to_u64(),
+                    total_units: 1000u64,
+                    rate_bps: if p_now { 0u64 } else { 19293798u64 },
+                    timestamp_ns: std.perf.now_ns(),
+                    error_code: 0u32,
+                })
+            }
+        }
+        Msg.StartRealDownload => {
+            if s.dl_handle == 0u64 { s.status_msg = "Rust download engine is unavailable" }
+            else if s.search.len() == 0u64 { s.status_msg = "Enter an HTTP or HTTPS URL in the navigation search field" }
+            else {
+                s.pending_dl_cmd = "download_start"
+                s.dl_url = s.search.clone()
+                s.status_msg = "Starting HTTP transfer..."
+            }
+        }
+        Msg.CancelRealDownload => {
+            if s.dl_active_operation > 0u64 {
+                s.pending_dl_cmd = "download_cancel"
+                s.pending_dl_operation = s.dl_active_operation
+            }
+        }
+        Msg.ClearClipboardNotice => s.status_msg = "Ready"
+        Msg.NewFolderStub => {
+            if s.fs_mode {
+                let nid = s.next_id
+                s.next_id += 1u64
+                let name = "New Chamber ${nid - 499u64}"
+                s.pending_fs_cmd = "mkdir"
+                s.pending_fs_arg = join_win_path(s.current_path, name)
+                s.status_msg = "Creating \"$name\" via V engine..."
+            } else {
+                let nid = s.next_id
+                s.next_id += 1u64
+                let nloc = s.next_id
+                s.next_id += 1u64
+                let parent_path = match find_location_ix(s, s.current_loc) {
+                    .Some(ix) => s.locations[ix].path
+                    .None => "Vault"
+                }
+                let name = "New Chamber ${nid - 499u64}"
+                s.locations.push(Location { id: nloc, parent_id: s.current_loc, name: name.clone(), path: "${parent_path}\\${name}" })
+                s.entries.push(Entry {
+                    id: nid,
+                    parent_id: s.current_loc,
+                    name: name.clone(),
+                    kind: EntryKind.Folder,
+                    ext_label: "Folder",
+                    size_bytes: 0u64,
+                    size_label: "0 items",
+                    meta_label: "Empty chamber",
+                    modified: "Just now",
+                    target_loc: nloc,
+                    is_relic_3d: false,
+                    full_path: "",
+                })
+                s.selected_id = nid
+                s.all_selected = false
+                s.status_msg = "Created \"$name\" (in-memory sample)"
+            }
+        }
+        Msg.CopySelected => {
+            match find_entry_ix(s, s.selected_id) {
+                .Some(ix) => {
+                    if s.fs_mode && s.entries[ix].full_path.len() > 0u64 {
+                        let src = s.entries[ix].full_path.clone()
+                        let name = s.entries[ix].name.clone()
+                        s.pending_fs_cmd = "copy"
+                        s.pending_fs_arg = src
+                        s.pending_fs_arg2 = join_win_path(s.current_path, "copy_of_${name}")
+                        s.status_msg = "Copying \"$name\" via V engine..."
+                    } else {
+                        s.status_msg = "Copied \"${s.entries[ix].name}\" to clipboard"
+                    }
+                }
+                .None => s.status_msg = "Nothing selected to copy"
+            }
+        }
+        Msg.DeleteSelected => {
+            match find_entry_ix(s, s.selected_id) {
+                .Some(ix) => {
+                    if s.fs_mode && s.entries[ix].full_path.len() > 0u64 {
+                        s.pending_fs_cmd = "delete"
+                        s.pending_fs_arg = s.entries[ix].full_path.clone()
+                        s.status_msg = "Deleting \"${s.entries[ix].name}\" via V engine..."
+                    } else {
+                        let removed_name = s.entries[ix].name.clone()
+                        let next_entries: Vec<Entry> = []
+                        for i in 0u64..s.entries.len() {
+                            if i != ix { next_entries.push(s.entries[i].clone()) }
+                        }
+                        s.entries = move next_entries
+                        let vis = visible_entries(s)
+                        s.selected_id = if vis.len() > 0u64 { s.entries[vis[0]].id } else { 0u64 }
+                        s.status_msg = "Removed \"$removed_name\" (in-memory sample)"
+                    }
+                }
+                .None => s.status_msg = "Nothing selected to delete"
+            }
+        }
+        Msg.SetAnim { mode } => {
+            s.anim_mode = mode
+            s.status_msg = "Animation intensity: ${anim_label(mode)}"
+        }
+        Msg.SimDownloadStep => {
+            let next_p = s.chalice_progress + 0.20
+            if next_p >= 1.0 { next_p = 1.0 }
+            s.chalice_progress = next_p
+            if s.downloads.len() > 0u64 {
+                let d = s.downloads[0].clone()
+                d.progress = next_p
+                d.paused = false
+                d.done = next_p >= 1.0
+                let _ = replace_download(mut s.downloads, 0u64, move d)
+            }
+            director_apply_event(mut s.director, OperationEvent {
+                operation_id: 1u64,
+                kind: OpKind.Download,
+                phase: if next_p >= 1.0 { OpPhase.Completed } else { OpPhase.Running },
+                completed_units: (next_p * 1000.0).to_u64(),
+                total_units: 1000u64,
+                rate_bps: 24117248u64,
+                timestamp_ns: std.perf.now_ns(),
+                error_code: 0u32,
+            })
+            let pct_i = (next_p * 100.0).to_u64()
+            s.status_msg = "Simulated Download event -> ${pct_i}%"
+        }
+        Msg.SimDownloadComplete => {
+            s.chalice_progress = 1.0
+            if s.downloads.len() > 0u64 {
+                let d = s.downloads[0].clone()
+                d.progress = 1.0
+                d.paused = false
+                d.done = true
+                let _ = replace_download(mut s.downloads, 0u64, move d)
+            }
+            director_apply_event(mut s.director, OperationEvent {
+                operation_id: 1u64,
+                kind: OpKind.Download,
+                phase: OpPhase.Completed,
+                completed_units: 1000u64,
+                total_units: 1000u64,
+                rate_bps: 0u64,
+                timestamp_ns: std.perf.now_ns(),
+                error_code: 0u32,
+            })
+            s.status_msg = "Download completed -> Chalice flourish triggered"
+        }
+        Msg.SimVampireLevel { pct } => {
+            let phase = if pct == 0u64 { OpPhase.Queued } else if pct >= 100u64 { OpPhase.Completed } else { OpPhase.Running }
+            director_apply_event(mut s.director, OperationEvent {
+                operation_id: 2u64,
+                kind: OpKind.Copy,
+                phase,
+                completed_units: pct,
+                total_units: 100u64,
+                rate_bps: 0u64,
+                timestamp_ns: std.perf.now_ns(),
+                error_code: 0u32,
+            })
+            s.status_msg = "Simulated Ritual event -> Vampire target ${pct}%"
+        }
+        Msg.ResetChalice => {
+            s.chalice_progress = 0.0
+            s.chalice_angle = 0.0
+            s.director.chalice_target_fill = 0.0
+            s.director.chalice_fill = 0.0
+            s.director.chalice_glow = 0.0
+            s.director.chalice_complete_hold = 0.0
+            if s.downloads.len() > 0u64 {
+                let d = s.downloads[0].clone()
+                d.progress = 0.0
+                d.paused = false
+                d.done = false
+                let _ = replace_download(mut s.downloads, 0u64, move d)
+            }
+            s.status_msg = "Chalice reset to 0%"
+        }
+        Msg.Quit => cmds.quit()
+    }
+    move cmds
+}
+
+fn draw_top_chrome(s: State, mut v: ui.View<Msg>) {
+    let chrome_st = v.style(ui.Style {
+        bg: .Some(c_chrome()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.xy(14.0, 6.0),
+    })
+    let brand_st = v.style(ui.Style {
+        color: .Some(c_gold_hi()),
+        font: ui.Font { scale: 1.38, face: ui.FACE_USER },
+    })
+    let sub_st = v.style(ui.Style {
+        color: .Some(c_muted()),
+        font: ui.Font { scale: 0.78 },
+    })
+    let anim_on = s.anim_mode == AnimIntensity.Full
+    let ws_name = match s.workspace {
+        Workspace.Vault => "THE CRIMSON VAULT"
+        Workspace.Hunt => "THE HUNT"
+        Workspace.Rituals => "THE RITUALS"
+        Workspace.Sanctum => "THE SANCTUM"
+    }
+
+    v.row("top_chrome", ui.Box { w: .Fill, h: .Fixed { pt: TOP_CHROME_H }, gap: 12.0, align: .Center, justify: .SpaceBetween, style: chrome_st }) { mut v =>
+        v.row("brand_l", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+            v.canvas("crest", ui.Size { w: 42.0, h: 30.0 }) { mut c, _ =>
+                paint_crest(mut c, 42.0, 30.0, anim_on)
+            }
+            v.col("brand_txt", ui.Box { w: .Hug, h: .Hug, gap: 1.0 }) { mut v =>
+                v.text("brand_t", "LILITH", brand_st)
+                v.text("brand_s", ws_name, sub_st)
+            }
+        }
+        v.row("brand_r", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            badge_pill(mut v, "b_stage", "M3 • VAULT OPENS", true)
+            gothic_btn(mut v, "b_sanctum", "Sanctum", s.workspace == Workspace.Sanctum, false, Msg.SetWorkspace { ws: Workspace.Sanctum })
+            gothic_btn(mut v, "b_quit", "Exit", false, false, Msg.Quit)
+        }
+    }
+}
+
+fn draw_nav_row(s: State, mut v: ui.View<Msg>) {
+    let row_st = v.style(ui.Style {
+        bg: .Some(c_obsidian()),
+        border_w: 1.0,
+        border: .Some(c_gold_hair()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.xy(10.0, 5.0),
+    })
+    let crumb_bar_st = v.style(ui.Style {
+        bg: .Some(c_stone()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(8.0, 3.0),
+    })
+    let sep_st = v.style(ui.Style { color: .Some(c_gold_mid()), font: ui.Font { scale: 0.82 } })
+    let crumb_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(c_oxblood()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(5.0, 2.0),
+    })
+    let search_st = v.style(ui.Style {
+        bg: .Some(c_stone()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_SM,
+        color: .Some(c_parchment()),
+        pad: ui.Insets.xy(8.0, 4.0),
+        font: ui.Font { scale: 0.86 },
+    })
+
+    let can_back = if s.fs_mode { s.path_history_ix > 0u64 } else { s.history_ix > 0u64 }
+    let can_fwd = if s.fs_mode { s.path_history_ix + 1u64 < s.path_history.len() } else { s.history_ix + 1u64 < s.history.len() }
+    let can_up = if s.fs_mode {
+        s.parent_path.len() > 0u64
+    } else {
+        match find_location_ix(s, s.current_loc) {
+            .Some(ix) => s.locations[ix].parent_id != 0u64
+            .None => false
+        }
+    }
+
+    v.row("nav_row", ui.Box { w: .Fill, h: .Fixed { pt: NAV_ROW_H }, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+        v.row("nav_btns", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            nav_glyph_btn(mut v, "nb_back", "<", can_back, Msg.GoBack)
+            nav_glyph_btn(mut v, "nb_fwd", ">", can_fwd, Msg.GoForward)
+            nav_glyph_btn(mut v, "nb_up", "^", can_up, Msg.GoUp)
+            nav_glyph_btn(mut v, "nb_ref", "*", true, Msg.Refresh)
+        }
+        v.row("crumbs", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 2.0, align: .Center, style: crumb_bar_st }) { mut v =>
+            if s.fs_mode {
+                let rcrumbs = real_path_breadcrumbs(s.current_path)
+                for i in 0u64..rcrumbs.len() {
+                    let (lbl, fpath) = rcrumbs[i]
+                    let is_last = i + 1u64 == rcrumbs.len()
+                    let t_st = v.style(ui.Style {
+                        color: .Some(if is_last { c_gold_hi() } else { c_ink() }),
+                        font: ui.Font { scale: 0.86 },
+                    })
+                    if i > 0u64 {
+                        v.text("cr_s_${i}", ">", sep_st)
+                    }
+                    v.row("cr_${i}", ui.Box { w: .Hug, h: .Hug, align: .Center, style: crumb_st }) { mut v =>
+                        v.text("cr_t_${i}", lbl, t_st)
+                        v.on_click(Msg.NavigatePath { path: fpath.clone() })
+                    }
+                }
+            } else {
+                let crumbs = breadcrumb_chain(s)
+                for i in 0u64..crumbs.len() {
+                    let cid = crumbs[i]
+                    let cname = match find_location_ix(s, cid) {
+                        .Some(ix) => s.locations[ix].name
+                        .None => "?"
+                    }
+                    let is_last = i + 1u64 == crumbs.len()
+                    let t_st = v.style(ui.Style {
+                        color: .Some(if is_last { c_gold_hi() } else { c_ink() }),
+                        font: ui.Font { scale: 0.86 },
+                    })
+                    if i > 0u64 {
+                        v.text("cr_s_${i}", ">", sep_st)
+                    }
+                    v.row("cr_${cid}", ui.Box { w: .Hug, h: .Hug, align: .Center, style: crumb_st }) { mut v =>
+                        v.text("cr_t_${cid}", cname, t_st)
+                        v.on_click(Msg.Navigate { loc_id: cid })
+                    }
+                }
+            }
+        }
+        v.field("search", "Search Vault...", s.search, ui.FieldSpec { w: ui.Sizing.Fixed { pt: 210.0 }, h: ui.Sizing.Fixed { pt: 28.0 }, style: search_st }) { move q =>
+            Msg.SetSearch { text: move q }
+        }
+    }
+}
+
+fn draw_toolbar(s: State, mut v: ui.View<Msg>) {
+    let tb_st = v.style(ui.Style {
+        bg: .Some(c_stone()),
+        border_w: 1.0,
+        border: .Some(c_gold_hair()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.xy(10.0, 4.0),
+    })
+    let has_sel = s.selected_id != 0u64
+    let vis_count = visible_entries(s).len()
+    let info_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font { scale: 0.80 } })
+
+    v.row("toolbar", ui.Box { w: .Fill, h: .Fixed { pt: TOOLBAR_H }, gap: 6.0, align: .Center, justify: .SpaceBetween, style: tb_st }) { mut v =>
+        v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            gothic_btn(mut v, "tb_new", "+ New Folder", true, false, Msg.NewFolderStub)
+            gothic_btn(mut v, "tb_copy", "Copy", false, !has_sel, Msg.CopySelected)
+            gothic_btn(mut v, "tb_del", "Delete", false, !has_sel, Msg.DeleteSelected)
+            gothic_btn(mut v, "tb_all", "Select All", s.all_selected, vis_count == 0u64, Msg.SelectAll)
+            gothic_btn(mut v, "tb_sort", "Sort: ${sort_label(s.sort_field)}", false, false, Msg.CycleSort)
+        }
+        v.row("tb_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.text("tb_cnt", "${vis_count} items", info_st)
+            gothic_btn(mut v, "tb_grid", "Grid", s.view_mode == ViewMode.Grid, false, Msg.SetView { mode: ViewMode.Grid })
+            gothic_btn(mut v, "tb_det", "Details", s.view_mode == ViewMode.Details, false, Msg.SetView { mode: ViewMode.Details })
+            gothic_btn(mut v, "tb_insp", "Preview", s.show_inspector, false, Msg.ToggleInspector)
+        }
+    }
+}
+
+fn draw_left_rail(s: State, mut v: ui.View<Msg>) {
+    let rail_st = v.style(ui.Style {
+        bg: .Some(c_rail()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.all(10.0),
+    })
+    let sec_st = v.style(ui.Style {
+        color: .Some(c_gold_mid()),
+        font: ui.Font { scale: 0.72 },
+    })
+
+    v.col("left_rail", ui.Box { w: .Fixed { pt: RAIL_W }, h: .Fill, gap: 8.0, style: rail_st }) { mut v =>
+        v.text("sec_ws", "WORKSPACES", sec_st)
+        v.col("ws_group", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            workspace_tab(mut v, "ws_vault", "[V]", "Vault", s.workspace == Workspace.Vault, Msg.SetWorkspace { ws: Workspace.Vault })
+            workspace_tab(mut v, "ws_hunt", "[H]", "Hunt", s.workspace == Workspace.Hunt, Msg.SetWorkspace { ws: Workspace.Hunt })
+            workspace_tab(mut v, "ws_rit", "[R]", "Rituals", s.workspace == Workspace.Rituals, Msg.SetWorkspace { ws: Workspace.Rituals })
+            workspace_tab(mut v, "ws_san", "[S]", "Sanctum", s.workspace == Workspace.Sanctum, Msg.SetWorkspace { ws: Workspace.Sanctum })
+        }
+
+        v.canvas("rail_rule1", ui.Size { w: 180.0, h: 8.0 }) { mut c, _ =>
+            paint_filigree_rule(mut c, 180.0, 8.0)
+        }
+
+        v.text("sec_qa", "QUICK ACCESS", sec_st)
+        v.col("qa_group", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            if s.fs_mode {
+                let h = s.user_home
+                rail_link(mut v, "qa_proj", "*", "Lilith", s.current_path == "d:\\Projects\\Lilith" || s.current_path == "D:\\Projects\\Lilith", Msg.NavigatePath { path: "D:\\Projects\\Lilith" })
+                if h.len() > 0u64 {
+                    let p_desk = join_win_path(h, "Desktop")
+                    let p_dl = join_win_path(h, "Downloads")
+                    let p_doc = join_win_path(h, "Documents")
+                    let p_pic = join_win_path(h, "Pictures")
+                    rail_link(mut v, "qa_desk", "-", "Desktop", s.current_path == p_desk, Msg.NavigatePath { path: p_desk })
+                    rail_link(mut v, "qa_dl", "-", "Downloads", s.current_path == p_dl, Msg.NavigatePath { path: p_dl })
+                    rail_link(mut v, "qa_doc", "-", "Documents", s.current_path == p_doc, Msg.NavigatePath { path: p_doc })
+                    rail_link(mut v, "qa_pic", "-", "Pictures", s.current_path == p_pic, Msg.NavigatePath { path: p_pic })
+                }
+            } else {
+                rail_link(mut v, "qa_goth", "*", "Gothic", s.current_loc == 12u64, Msg.Navigate { loc_id: 12u64 })
+                rail_link(mut v, "qa_desk", "-", "Desktop", s.current_loc == 6u64, Msg.Navigate { loc_id: 6u64 })
+                rail_link(mut v, "qa_dl", "-", "Downloads", s.current_loc == 7u64, Msg.Navigate { loc_id: 7u64 })
+                rail_link(mut v, "qa_doc", "-", "Documents", s.current_loc == 8u64, Msg.Navigate { loc_id: 8u64 })
+                rail_link(mut v, "qa_pic", "-", "Pictures", s.current_loc == 9u64, Msg.Navigate { loc_id: 9u64 })
+                rail_link(mut v, "qa_prj", "-", "Projects", s.current_loc == 10u64, Msg.Navigate { loc_id: 10u64 })
+            }
+        }
+
+        v.canvas("rail_rule2", ui.Size { w: 180.0, h: 8.0 }) { mut c, _ =>
+            paint_filigree_rule(mut c, 180.0, 8.0)
+        }
+
+        v.text("sec_pc", "THIS PC", sec_st)
+        v.col("drv_group", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+            for i in 0u64..s.drives.len() {
+                let d = s.drives[i]
+                drive_row(mut v, "drv_${d.loc_id}", d, s.current_loc == d.loc_id)
+            }
+        }
+    }
+}
+
+fn draw_bottom_tray(s: State, mut v: ui.View<Msg>) {
+    let tray_st = v.style(ui.Style {
+        bg: .Some(c_tray()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.xy(14.0, 6.0),
+    })
+    let name_st = v.style(ui.Style { color: .Some(c_parchment()), font: ui.Font { scale: 0.88 } })
+    let sub_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font { scale: 0.78 } })
+    let anim_on = s.anim_mode == AnimIntensity.Full
+    let primary = s.downloads[0]
+    let pct = (primary.progress * 100.0).to_u64()
+    let p_val = primary.progress
+    let p_paused = primary.paused
+
+    v.row("bottom_tray", ui.Box { w: .Fill, h: .Fixed { pt: TRAY_H }, gap: 12.0, align: .Center, justify: .SpaceBetween, style: tray_st }) { mut v =>
+        v.col("tray_info", ui.Box { w: .Fixed { pt: 270.0 }, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("tr_n", primary.filename, name_st)
+            let state_s = if primary.paused { "Paused • ${pct}%" } else { "Downloading • ${pct}%" }
+            v.text("tr_s", "$state_s  •  ${s.status_msg}", sub_st)
+        }
+        v.col("tray_prog", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+            v.canvas("tr_bar", ui.Size { w: 460.0, h: 10.0 }) { mut c, _ =>
+                paint_progress_bar(mut c, 460.0, 10.0, p_val, p_paused, anim_on)
+            }
+            v.row("tr_stats", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                let sp = if primary.paused { "0.0 MB/s" } else { primary.speed_label }
+                v.text("tr_sp", "$sp  |  ${primary.size_label}  |  ${primary.eta_label}", sub_st)
+                v.text("tr_q", "2 active transfers", sub_st)
+            }
+        }
+        v.row("tray_acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            gothic_btn(mut v, "tr_pause", if primary.paused { "Resume" } else { "Pause" }, primary.paused, false, Msg.TogglePrimaryDownload)
+            gothic_btn(mut v, "tr_exp", "Hunt", s.workspace == Workspace.Hunt, false, Msg.SetWorkspace { ws: Workspace.Hunt })
+        }
+    }
+}
+
+pub fn shell_draw(s: State, mut v: ui.View<Msg>) {
+    let root_st = v.style(ui.Style {
+        bg: .Some(c_void()),
+        pad: ui.Insets.all(10.0),
+    })
+
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: root_st }) { mut v =>
+        // Keyboard navigation & shortcuts
+        v.key(ui.KeyIn.Up, ui.Mods {}, Msg.MoveSel { delta: -1 })
+        v.key(ui.KeyIn.Down, ui.Mods {}, Msg.MoveSel { delta: 1 })
+        v.key(ui.KeyIn.Left, ui.Mods {}, Msg.MoveSel { delta: -1 })
+        v.key(ui.KeyIn.Right, ui.Mods {}, Msg.MoveSel { delta: 1 })
+        v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.OpenSelected)
+        v.key(ui.KeyIn.Backspace, ui.Mods {}, Msg.GoUp)
+        v.key(ui.KeyIn.Delete, ui.Mods {}, Msg.DeleteSelected)
+        v.key(ui.KeyIn.Char { ch: 97u32 }, ui.Mods { ctrl: true }, Msg.SelectAll)
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { ctrl: true }, Msg.SetView { mode: ViewMode.Grid })
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { ctrl: true }, Msg.SetView { mode: ViewMode.Details })
+        v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { ctrl: true }, Msg.ToggleInspector)
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.ClearSearch)
+
+        draw_top_chrome(s, mut v)
+        draw_nav_row(s, mut v)
+        if s.workspace == Workspace.Vault {
+            draw_toolbar(s, mut v)
+        }
+
+        v.row("main_split", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+            draw_left_rail(s, mut v)
+            match s.workspace {
+                Workspace.Vault => render_vault(s, mut v)
+                Workspace.Hunt => render_hunt(s, mut v)
+                Workspace.Rituals => render_rituals(s, mut v)
+                Workspace.Sanctum => render_sanctum(s, mut v)
+            }
+        }
+
+        draw_bottom_tray(s, mut v)
+    }
+}

@@ -1,0 +1,189 @@
+/// GPU-drawn gothic vector ornaments and file/folder icons via `ui.canvas`.
+namespace lilith
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+/// Draws the miniature winged Lilith crest (bat-arch emblem + crimson jewel).
+pub fn paint_crest(mut c: ui.canvas.Ctx, w: f32, h: f32, anim: bool) {
+    let gold = c_gold()
+    let gold_hi = c_gold_hi()
+    let crimson = c_crimson()
+    let cx = w * 0.5
+    let cy = h * 0.52
+
+    // Outer gothic wing silhouettes
+    c.tri_solid(pt(cx, cy - 2.0), pt(cx - w * 0.44, cy - h * 0.28), pt(cx - w * 0.26, cy + h * 0.24), c_oxblood(), 0u32)
+    c.tri_solid(pt(cx, cy - 2.0), pt(cx + w * 0.26, cy + h * 0.24), pt(cx + w * 0.44, cy - h * 0.28), c_oxblood(), 0u32)
+    // Inner gold wing ribs
+    let rib_st = ui.canvas.StrokeStyle { width: 1.4, ink: gold, caps: ui.CAP_ROUND }
+    c.quad_bezier(pt(cx - w * 0.44, cy - h * 0.28), pt(cx - w * 0.20, cy - h * 0.08), pt(cx, cy - 2.0), rib_st)
+    c.quad_bezier(pt(cx + w * 0.44, cy - h * 0.28), pt(cx + w * 0.20, cy - h * 0.08), pt(cx, cy - 2.0), rib_st)
+    c.line(pt(cx - w * 0.44, cy - h * 0.28), pt(cx - w * 0.26, cy + h * 0.24), rib_st)
+    c.line(pt(cx + w * 0.44, cy - h * 0.28), pt(cx + w * 0.26, cy + h * 0.24), rib_st)
+    // Central blood diamond
+    c.tri_solid(pt(cx, cy - h * 0.34), pt(cx - w * 0.14, cy), pt(cx, cy + h * 0.34), crimson, 0u32)
+    c.tri_solid(pt(cx, cy - h * 0.34), pt(cx, cy + h * 0.34), pt(cx + w * 0.14, cy), c_crimson_glow(), 0u32)
+    let rim = ui.canvas.StrokeStyle { width: 1.2, ink: gold_hi, caps: ui.CAP_ROUND }
+    c.line(pt(cx, cy - h * 0.34), pt(cx + w * 0.14, cy), rim)
+    c.line(pt(cx + w * 0.14, cy), pt(cx, cy + h * 0.34), rim)
+    c.line(pt(cx, cy + h * 0.34), pt(cx - w * 0.14, cy), rim)
+    c.line(pt(cx - w * 0.14, cy), pt(cx, cy - h * 0.34), rim)
+    if anim {
+        let pulse = ui.canvas.StrokeStyle {
+            width: 1.2,
+            ink: gold_hi,
+            caps: ui.CAP_ROUND,
+            drift: ui.canvas.Drift.Breathe { period_ns: 3200000000u64, low: 0.25 },
+        }
+        c.arc(pt(cx, cy), h * 0.44, 0.0, 6.283, pulse)
+    }
+}
+
+/// Ornamental hairline divider with a centered gold diamond filigree.
+pub fn paint_filigree_rule(mut c: ui.canvas.Ctx, w: f32, h: f32) {
+    let cy = h * 0.5
+    let cx = w * 0.5
+    let hair = ui.canvas.StrokeStyle { width: 1.0, ink: c_gold_dim(), caps: ui.CAP_ROUND }
+    c.line(pt(4.0, cy), pt(cx - 12.0, cy), hair)
+    c.line(pt(cx + 12.0, cy), pt(w - 4.0, cy), hair)
+    c.tri_solid(pt(cx, cy - 3.5), pt(cx - 5.5, cy), pt(cx, cy + 3.5), c_gold(), 0u32)
+    c.tri_solid(pt(cx, cy - 3.5), pt(cx, cy + 3.5), pt(cx + 5.5, cy), c_gold_hi(), 0u32)
+}
+
+/// Animated progress pulse strip used inside the bottom download tray.
+pub fn paint_progress_bar(mut c: ui.canvas.Ctx, w: f32, h: f32, pct: f32, paused: bool, anim: bool) {
+    let clamped = if pct < 0.0 { 0.0 } else if pct > 1.0 { 1.0 } else { pct }
+    let cy = h * 0.5
+    let track_h = 4.0
+    let y0 = cy - track_h * 0.5
+    let y1 = cy + track_h * 0.5
+
+    // Track
+    c.tri_solid(pt(0.0, y0), pt(w, y0), pt(w, y1), c_stone_hi(), 0u32)
+    c.tri_solid(pt(0.0, y0), pt(w, y1), pt(0.0, y1), c_stone_hi(), 0u32)
+
+    let fw = w * clamped
+    if fw > 2.0 {
+        let lo = if paused { c_gold_dim() } else { c_oxblood_hi() }
+        let hi = if paused { c_gold_mid() } else { c_crimson_glow() }
+        c.tri(pt(0.0, y0), pt(fw, y0), pt(fw, y1), lo, hi, hi, 0u32)
+        c.tri(pt(0.0, y0), pt(fw, y1), pt(0.0, y1), lo, hi, lo, 0u32)
+        if anim && !paused {
+            let sweep = ui.canvas.StrokeStyle {
+                width: 2.2,
+                ink: c_gold_hi(),
+                s1: 0.24,
+                tail_feather_px: 28.0,
+                caps: ui.CAP_ROUND,
+                drift: ui.canvas.Drift.Slide { period_ns: 1800000000u64 },
+            }
+            c.line(pt(0.0, cy), pt(fw, cy), sweep)
+        }
+    }
+    let rim = ui.canvas.StrokeStyle { width: 0.9, ink: c_gold_dim(), caps: ui.CAP_ROUND }
+    c.line(pt(0.0, y0), pt(w, y0), rim)
+    c.line(pt(0.0, y1), pt(w, y1), rim)
+}
+
+/// Gothic folder / file glyph rendered cleanly at any size (used in Grid cards & Details rows).
+pub fn paint_entry_icon(mut c: ui.canvas.Ctx, kind: u8, s: f32, selected: bool) {
+    let gold = if selected { c_gold_hi() } else { c_gold() }
+    let gold_dim = c_gold_dim()
+    match kind {
+        0u8 => {
+            // Folder: dark stone/oxblood body with antique gold tab & bevel rim
+            let body_l = if selected { c_oxblood_hi() } else { c_oxblood() }
+            let body_r = if selected { c_crimson() } else { ui.Color.srgb(52u8, 14u8, 22u8, 0.98) }
+            // Tab
+            c.tri_solid(pt(s * 0.10, s * 0.24), pt(s * 0.36, s * 0.24), pt(s * 0.44, s * 0.34), gold, 0u32)
+            c.tri_solid(pt(s * 0.10, s * 0.24), pt(s * 0.44, s * 0.34), pt(s * 0.10, s * 0.34), c_gold_mid(), 0u32)
+            // Body quad with gradient
+            c.tri(pt(s * 0.10, s * 0.32), pt(s * 0.90, s * 0.32), pt(s * 0.90, s * 0.80), body_l, body_r, body_r, 0u32)
+            c.tri(pt(s * 0.10, s * 0.32), pt(s * 0.90, s * 0.80), pt(s * 0.10, s * 0.80), body_l, body_r, body_l, 0u32)
+            // Filigree gold outline
+            let st = ui.canvas.StrokeStyle { width: if s > 30.0 { 1.6 } else { 1.1 }, ink: gold, caps: ui.CAP_ROUND }
+            c.line(pt(s * 0.10, s * 0.32), pt(s * 0.90, s * 0.32), st)
+            c.line(pt(s * 0.90, s * 0.32), pt(s * 0.90, s * 0.80), st)
+            c.line(pt(s * 0.90, s * 0.80), pt(s * 0.10, s * 0.80), st)
+            c.line(pt(s * 0.10, s * 0.80), pt(s * 0.10, s * 0.32), st)
+            // Small crest diamond on folder cover
+            if s > 28.0 {
+                let cx = s * 0.50
+                let cy = s * 0.56
+                c.tri_solid(pt(cx, cy - s * 0.08), pt(cx - s * 0.07, cy), pt(cx, cy + s * 0.08), gold, 0u32)
+                c.tri_solid(pt(cx, cy - s * 0.08), pt(cx, cy + s * 0.08), pt(cx + s * 0.07, cy), c_gold_hi(), 0u32)
+            }
+        }
+        1u8 => {
+            // Image / artwork frame
+            c.tri_solid(pt(s * 0.18, s * 0.16), pt(s * 0.82, s * 0.16), pt(s * 0.82, s * 0.84), c_stone_hi(), 0u32)
+            c.tri_solid(pt(s * 0.18, s * 0.16), pt(s * 0.82, s * 0.84), pt(s * 0.18, s * 0.84), c_stone(), 0u32)
+            // Mountain / cathedral spire silhouette
+            c.tri_solid(pt(s * 0.24, s * 0.74), pt(s * 0.44, s * 0.42), pt(s * 0.62, s * 0.74), c_crimson(), 0u32)
+            c.tri_solid(pt(s * 0.46, s * 0.74), pt(s * 0.64, s * 0.50), pt(s * 0.78, s * 0.74), c_oxblood_hi(), 0u32)
+            // Blood moon dot
+            let st_m = ui.canvas.StrokeStyle { width: if s > 30.0 { 2.5 } else { 1.6 }, ink: c_gold_hi(), caps: ui.CAP_ROUND }
+            c.arc(pt(s * 0.64, s * 0.34), s * 0.07, 0.0, 6.283, st_m)
+            let st = ui.canvas.StrokeStyle { width: 1.3, ink: gold, caps: ui.CAP_ROUND }
+            c.line(pt(s * 0.18, s * 0.16), pt(s * 0.82, s * 0.16), st)
+            c.line(pt(s * 0.82, s * 0.16), pt(s * 0.82, s * 0.84), st)
+            c.line(pt(s * 0.82, s * 0.84), pt(s * 0.18, s * 0.84), st)
+            c.line(pt(s * 0.18, s * 0.84), pt(s * 0.18, s * 0.16), st)
+        }
+        2u8 => {
+            // 3D Relic / Blender / GLB / FBX crystal octahedron
+            let cx = s * 0.50
+            c.tri_solid(pt(cx, s * 0.12), pt(s * 0.16, s * 0.48), pt(cx, s * 0.58), c_gold(), 0u32)
+            c.tri_solid(pt(cx, s * 0.12), pt(cx, s * 0.58), pt(s * 0.84, s * 0.48), c_gold_hi(), 0u32)
+            c.tri_solid(pt(s * 0.16, s * 0.48), pt(cx, s * 0.88), pt(cx, s * 0.58), c_oxblood_hi(), 0u32)
+            c.tri_solid(pt(cx, s * 0.58), pt(cx, s * 0.88), pt(s * 0.84, s * 0.48), c_crimson(), 0u32)
+            let st = ui.canvas.StrokeStyle { width: 1.2, ink: c_gold_hi(), caps: ui.CAP_ROUND }
+            c.line(pt(cx, s * 0.12), pt(s * 0.84, s * 0.48), st)
+            c.line(pt(s * 0.84, s * 0.48), pt(cx, s * 0.88), st)
+            c.line(pt(cx, s * 0.88), pt(s * 0.16, s * 0.48), st)
+            c.line(pt(s * 0.16, s * 0.48), pt(cx, s * 0.12), st)
+        }
+        3u8 => {
+            // Vector / SVG arcane star sigil
+            let cx = s * 0.50
+            let cy = s * 0.50
+            let r = s * 0.34
+            let ring_st = ui.canvas.StrokeStyle { width: if s > 30.0 { 1.8 } else { 1.2 }, ink: c_crimson_glow(), caps: ui.CAP_ROUND }
+            c.arc(pt(cx, cy), r, 0.0, 6.283, ring_st)
+            let star_st = ui.canvas.StrokeStyle { width: 1.2, ink: gold, caps: ui.CAP_ROUND }
+            c.line(pt(cx, cy - r), pt(cx + r * 0.78, cy + r * 0.62), star_st)
+            c.line(pt(cx + r * 0.78, cy + r * 0.62), pt(cx - r * 0.90, cy - r * 0.28), star_st)
+            c.line(pt(cx - r * 0.90, cy - r * 0.28), pt(cx + r * 0.90, cy - r * 0.28), star_st)
+            c.line(pt(cx + r * 0.90, cy - r * 0.28), pt(cx - r * 0.78, cy + r * 0.62), star_st)
+            c.line(pt(cx - r * 0.78, cy + r * 0.62), pt(cx, cy - r), star_st)
+        }
+        4u8 => {
+            // Archive / ISO / ZIP sealed tome
+            c.tri_solid(pt(s * 0.20, s * 0.18), pt(s * 0.80, s * 0.18), pt(s * 0.80, s * 0.82), c_oxblood(), 0u32)
+            c.tri_solid(pt(s * 0.20, s * 0.18), pt(s * 0.80, s * 0.82), pt(s * 0.20, s * 0.82), ui.Color.srgb(46u8, 12u8, 20u8, 1.0), 0u32)
+            let strap = ui.canvas.StrokeStyle { width: if s > 30.0 { 2.4 } else { 1.6 }, ink: gold, caps: ui.CAP_ROUND }
+            c.line(pt(s * 0.20, s * 0.50), pt(s * 0.80, s * 0.50), strap)
+            let st = ui.canvas.StrokeStyle { width: 1.2, ink: gold_dim, caps: ui.CAP_ROUND }
+            c.line(pt(s * 0.20, s * 0.18), pt(s * 0.80, s * 0.18), st)
+            c.line(pt(s * 0.80, s * 0.18), pt(s * 0.80, s * 0.82), st)
+            c.line(pt(s * 0.80, s * 0.82), pt(s * 0.20, s * 0.82), st)
+            c.line(pt(s * 0.20, s * 0.82), pt(s * 0.20, s * 0.18), st)
+        }
+        _ => {
+            // Generic parchment document scroll
+            c.tri_solid(pt(s * 0.22, s * 0.14), pt(s * 0.66, s * 0.14), pt(s * 0.78, s * 0.26), c_stone_hi(), 0u32)
+            c.tri_solid(pt(s * 0.22, s * 0.14), pt(s * 0.78, s * 0.26), pt(s * 0.78, s * 0.86), c_stone_hi(), 0u32)
+            c.tri_solid(pt(s * 0.22, s * 0.14), pt(s * 0.78, s * 0.86), pt(s * 0.22, s * 0.86), c_stone(), 0u32)
+            let st = ui.canvas.StrokeStyle { width: 1.2, ink: c_silver(), caps: ui.CAP_ROUND }
+            c.line(pt(s * 0.22, s * 0.14), pt(s * 0.66, s * 0.14), st)
+            c.line(pt(s * 0.66, s * 0.14), pt(s * 0.78, s * 0.26), st)
+            c.line(pt(s * 0.78, s * 0.26), pt(s * 0.78, s * 0.86), st)
+            c.line(pt(s * 0.78, s * 0.86), pt(s * 0.22, s * 0.86), st)
+            c.line(pt(s * 0.22, s * 0.86), pt(s * 0.22, s * 0.14), st)
+            let ln = ui.canvas.StrokeStyle { width: 1.0, ink: gold_dim, caps: ui.CAP_ROUND }
+            c.line(pt(s * 0.34, s * 0.44), pt(s * 0.66, s * 0.44), ln)
+            c.line(pt(s * 0.34, s * 0.58), pt(s * 0.66, s * 0.58), ln)
+            c.line(pt(s * 0.34, s * 0.72), pt(s * 0.54, s * 0.72), ln)
+        }
+    }
+}

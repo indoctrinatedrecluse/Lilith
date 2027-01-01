@@ -1,0 +1,138 @@
+/// Lilith M2 Animation Director & Normalized Operation Event Model (§5 & §6).
+/// Domain engines emit semantic facts (`OperationEvent`). They know nothing about chalices,
+/// liquid ripples, eyelids, or eye glow. The Animation Director smoothly interpolates
+/// artistic parameters independent of callback frequency or frame rate.
+namespace lilith
+
+@derive(Copy, Eq)
+pub enum OpKind { Download, Copy, Move, Rename, Archive, Extract, Verify }
+
+@derive(Copy, Eq)
+pub enum OpPhase { Queued, Preparing, Running, Paused, Verifying, Committing, Completed, Failed, Cancelled }
+
+@derive(Copy)
+pub struct OperationEvent {
+    pub operation_id: u64
+    pub kind: OpKind
+    pub phase: OpPhase
+    pub completed_units: u64
+    pub total_units: u64 // 0 = indeterminate
+    pub rate_bps: u64
+    pub timestamp_ns: u64
+    pub error_code: u32
+}
+
+/// Smoothly interpolated visual parameters consumed by the Rust/wgpu 3D renderer.
+@derive(Copy)
+pub struct DirectorState {
+    // Chalice scene (driven by active Download events)
+    pub chalice_target_fill: f32 = 0.674
+    pub chalice_fill: f32 = 0.674
+    pub chalice_target_agitation: f32 = 0.72
+    pub chalice_agitation: f32 = 0.72
+    pub chalice_glow: f32 = 0.0
+    pub chalice_yaw: f32 = 0.35
+    pub chalice_complete_hold: f32 = 0.0
+
+    // Vampire awakening scene (driven by active Copy/Move/Extract events)
+    pub vampire_target_awaken: f32 = 0.54
+    pub vampire_awaken: f32 = 0.54
+    pub vampire_breath_phase: f32 = 0.0
+    pub vampire_eyelid: f32 = 0.50
+    pub vampire_head_pitch: f32 = 0.0
+    pub vampire_eye_glow: f32 = 0.45
+    pub vampire_sway: f32 = 0.0
+
+    // Simulation clock for smooth frame-rate-independent integration
+    pub elapsed_s: f32 = 0.5
+    pub sim_active: bool = true
+}
+
+fn dir_clamp01(v: f32) -> f32 {
+    if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }
+}
+
+fn dir_lerp(cur: f32, target: f32, alpha: f32) -> f32 {
+    cur + (target - cur) * dir_clamp01(alpha)
+}
+
+/// Applies a normalized semantic operation event to the Animation Director targets.
+pub fn director_apply_event(mut d: DirectorState, ev: OperationEvent) {
+    let frac = if ev.total_units > 0u64 {
+        dir_clamp01(ev.completed_units.to_f32() / ev.total_units.to_f32())
+    } else {
+        0.35
+    }
+    match ev.kind {
+        OpKind.Download => {
+            d.chalice_target_fill = frac
+            match ev.phase {
+                OpPhase.Running => {
+                    let rate_mb = ev.rate_bps.to_f32() / (1024.0 * 1024.0)
+                    d.chalice_target_agitation = dir_clamp01(0.22 + rate_mb / 28.0)
+                }
+                OpPhase.Completed => {
+                    d.chalice_target_fill = 1.0
+                    d.chalice_target_agitation = 0.14
+                    d.chalice_glow = 1.0
+                    d.chalice_complete_hold = 2.4
+                }
+                OpPhase.Paused => d.chalice_target_agitation = 0.04
+                _ => d.chalice_target_agitation = 0.06
+            }
+        }
+        OpKind.Copy | OpKind.Move | OpKind.Extract | OpKind.Archive => {
+            match ev.phase {
+                OpPhase.Queued | OpPhase.Preparing => d.vampire_target_awaken = 0.12
+                OpPhase.Running | OpPhase.Verifying | OpPhase.Committing => {
+                    d.vampire_target_awaken = dir_clamp01(0.18 + frac * 0.82)
+                }
+                OpPhase.Completed => d.vampire_target_awaken = 1.0
+                _ => d.vampire_target_awaken = 0.0
+            }
+        }
+        _ => ()
+    }
+}
+
+/// Advances smooth exponential damping independent of event callback frequency.
+pub fn director_step(mut d: DirectorState, dt_s: f32, dl_running: bool, ritual_running: bool) {
+    let dt = if dt_s <= 0.0 { 0.0 } else if dt_s > 0.1 { 0.1 } else { dt_s }
+    d.elapsed_s += dt
+
+    // Smooth chalice fill & liquid agitation
+    let k_fill = 1.0 - std.f32.exp(-dt * 4.2)
+    let k_ag = 1.0 - std.f32.exp(-dt * 2.8)
+    d.chalice_fill = dir_lerp(d.chalice_fill, d.chalice_target_fill, k_fill)
+    d.chalice_agitation = dir_lerp(d.chalice_agitation, d.chalice_target_agitation, k_ag)
+    if dl_running {
+        d.chalice_yaw += dt * 0.62
+    } else {
+        d.chalice_yaw += dt * 0.12
+    }
+    if d.chalice_complete_hold > 0.0 {
+        d.chalice_complete_hold -= dt
+        d.chalice_glow = dir_clamp01(d.chalice_complete_hold / 2.4)
+    } else {
+        d.chalice_glow = dir_lerp(d.chalice_glow, 0.0, 1.0 - std.f32.exp(-dt * 2.2))
+    }
+
+    // Smooth vampire awakening rig: breathing, eyelids, posture lift, eye emissive ramp, hair sway
+    let k_awk = 1.0 - std.f32.exp(-dt * 2.4)
+    d.vampire_awaken = dir_lerp(d.vampire_awaken, d.vampire_target_awaken, k_awk)
+    let breath_rate = if ritual_running { 1.35 + d.vampire_awaken * 0.9 } else { 0.72 }
+    d.vampire_breath_phase += dt * breath_rate
+
+    // Eyelids stay sealed near 0.0, flutter mid-awakening, open wide above 0.65
+    let raw_lid = dir_clamp01((d.vampire_awaken - 0.12) / 0.62)
+    // Occasional natural blink when awake
+    let blink_cycle = d.elapsed_s - std.f32.floor(d.elapsed_s / 5.4) * 5.4
+    let blink = if d.vampire_awaken > 0.5 && blink_cycle > 5.15 { 0.2 } else { 1.0 }
+    d.vampire_eyelid = dir_lerp(d.vampire_eyelid, raw_lid * blink, 1.0 - std.f32.exp(-dt * 9.0))
+
+    // Head lifts slightly past neutral as awakening approaches 1.0
+    d.vampire_head_pitch = -0.06 * d.vampire_awaken
+    // Eye emissive ignites dramatically once eyelids part
+    d.vampire_eye_glow = dir_clamp01((d.vampire_awaken - 0.20) / 0.65)
+    d.vampire_sway = std.f32.sin(d.elapsed_s * 1.4) * (0.25 + d.vampire_awaken * 0.75)
+}

@@ -1,0 +1,302 @@
+/// Blood IPC client for the V filesystem engine (`engines/filesystem-v/` -> `lilith-fs-v.exe`).
+/// Speaks narrow, versioned JSON-lines (`shared/protocol/v1.md`) via `std.sys.run_bytes` +
+/// `std.json.Cursor` (no internal structs or C ABI shared across Blood and V).
+namespace lilith
+
+pub struct FsListResult {
+    pub ok: bool
+    pub path: str
+    pub parent: str
+    pub error: str
+    pub entries: Vec<Entry>
+}
+
+pub struct FsOpResult {
+    pub ok: bool
+    pub message: str
+    pub events: Vec<OperationEvent>
+}
+
+pub fn format_bytes(b: u64) -> str {
+    if b < 1024u64 {
+        "${b} B"
+    } else if b < 1048576u64 {
+        let kb = b / 1024u64
+        "${kb} KB"
+    } else if b < 1073741824u64 {
+        let mb10 = (b * 10u64) / 1048576u64
+        let whole = mb10 / 10u64
+        let frac = mb10 % 10u64
+        "${whole}.${frac} MB"
+    } else {
+        let gb10 = (b * 10u64) / 1073741824u64
+        let whole = gb10 / 10u64
+        let frac = gb10 % 10u64
+        "${whole}.${frac} GB"
+    }
+}
+
+fn lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0u64..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 { out.push_byte(b + 32u8) } else { out.push_byte(b) }
+    }
+    let r = ""
+    try { r = out.to_str()? } catch { std.Malformed { .. } => r = s.clone() }
+    r
+}
+
+fn classify_ext(is_dir: bool, ext: str) -> (EntryKind, str, bool) {
+    if is_dir { return (EntryKind.Folder, "Folder", false) }
+    let e = lower_str(ext)
+    if e == "png" || e == "jpg" || e == "jpeg" || e == "webp" || e == "bmp" || e == "gif" || e == "exr" {
+        (EntryKind.Image, "${ext} Image", false)
+    } else if e == "blend" || e == "glb" || e == "gltf" || e == "fbx" || e == "obj" || e == "wgsl" {
+        (EntryKind.Model3D, "${ext} 3D Relic", true)
+    } else if e == "svg" {
+        (EntryKind.Vector, "SVG Vector", false)
+    } else if e == "zip" || e == "tar" || e == "gz" || e == "7z" || e == "iso" || e == "xz" || e == "rar" {
+        (EntryKind.Archive, "${ext} Archive", false)
+    } else if e == "blood" {
+        (EntryKind.Document, "Blood Source", false)
+    } else if e == "rs" {
+        (EntryKind.Document, "Rust Source", false)
+    } else if e == "v" {
+        (EntryKind.Document, "V Source", false)
+    } else if e == "c" || e == "h" {
+        (EntryKind.Document, "C Source", false)
+    } else if e == "md" || e == "txt" || e == "toml" || e == "json" || e == "docx" || e == "lock" {
+        (EntryKind.Document, "${ext} Doc", false)
+    } else if e.len() > 0u64 {
+        (EntryKind.Document, "${ext} File", false)
+    } else {
+        (EntryKind.Document, "File", false)
+    }
+}
+
+fn exists_safe(p: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn find_fs_engine() -> str needs { std.sys.Fs } {
+    if exists_safe("d:\\Projects\\Lilith\\build\\lilith-fs-v.exe") {
+        "d:\\Projects\\Lilith\\build\\lilith-fs-v.exe"
+    } else if exists_safe("build\\lilith-fs-v.exe") {
+        "build\\lilith-fs-v.exe"
+    } else if exists_safe("lilith-fs-v.exe") {
+        "lilith-fs-v.exe"
+    } else {
+        ""
+    }
+}
+
+fn run_fs_cli(exe: str, move args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(exe)
+    cmd.args = move args
+    cmd.timeout_ns = 15000000000u64
+    let out = ""
+    try {
+        let res = std.sys.run_bytes(cmd, 8388608u64)?
+        out = std.text.from_utf8(res.stdout)?
+    } catch {
+        std.sys.IoError { .. } => out = ""
+        std.Malformed { .. } => out = ""
+    }
+    out
+}
+
+pub fn fs_drives(exe: str) -> Vec<DriveInfo> needs { std.sys.Process } {
+    let raw = run_fs_cli(exe, ["--drives"])
+    let drives: Vec<DriveInfo> = []
+    if raw.len() == 0u64 { return drives }
+    try {
+        let raw_b = std.bytes.of_str(raw.trim())
+        let c = std.json.Cursor.new(raw_b.view_of())
+        let kind = c.str_or("type", "")?
+        if kind != "drives" { return drives }
+        let arr = c.field("items")?
+        let ix: u64 = 1u64
+        loop {
+            match arr.next_elem()? {
+                .None => break
+                .Some(item) => {
+                    let p = item.str_or("path", "")?
+                    let lbl = item.str_or("label", p.clone())?
+                    drives.push(DriveInfo {
+                        loc_id: ix,
+                        label: lbl,
+                        used_pct: 0.55,
+                        free_label: p.clone(),
+                        real_path: p,
+                    })
+                    ix += 1u64
+                }
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => {
+            let empty: Vec<DriveInfo> = []
+            return empty
+        }
+    }
+    drives
+}
+
+pub fn fs_list_dir(exe: str, target_path: str, next_id_base: u64) -> FsListResult needs { std.sys.Process } {
+    let raw = run_fs_cli(exe, ["--list", target_path.clone()])
+    if raw.len() == 0u64 {
+        return FsListResult { ok: false, path: target_path.clone(), parent: "", error: "V engine returned no output", entries: [] }
+    }
+    let out_path = target_path.clone()
+    let out_parent = ""
+    let out_err = ""
+    let out_ok = false
+    let entries: Vec<Entry> = []
+    try {
+        let raw_b = std.bytes.of_str(raw.trim())
+        let c = std.json.Cursor.new(raw_b.view_of())
+        let rtype = c.str_or("type", "")?
+        if rtype == "error" {
+            out_err = c.str_or("message", "filesystem error")?
+        } else if rtype == "entries" {
+            out_ok = true
+            out_path = c.str_or("path", target_path)?
+            out_parent = c.str_or("parent", "")?
+            let arr = c.field("items")?
+            let eid = next_id_base
+            loop {
+                match arr.next_elem()? {
+                    .None => break
+                    .Some(item) => {
+                        let name = item.str_or("name", "")?
+                        let fpath = item.str_or("path", "")?
+                        let is_dir = item.bool_or("is_dir", false)?
+                        let sz = item.u64_or("size_bytes", 0u64)?
+                        let ext = item.str_or("ext", "")?
+                        let mod_s = item.str_or("modified", "")?
+                        let (kind, ext_lbl, is_3d) = classify_ext(is_dir, ext)
+                        let sz_lbl = if is_dir { "Folder" } else { format_bytes(sz) }
+                        let meta_lbl = if is_dir { "Directory" } else { sz_lbl.clone() }
+                        entries.push(Entry {
+                            id: eid,
+                            parent_id: 0u64,
+                            name,
+                            kind,
+                            ext_label: ext_lbl,
+                            size_bytes: sz,
+                            size_label: sz_lbl,
+                            meta_label: meta_lbl,
+                            modified: mod_s,
+                            target_loc: 0u64,
+                            is_relic_3d: is_3d,
+                            full_path: fpath,
+                        })
+                        eid += 1u64
+                    }
+                }
+            }
+        }
+    } catch {
+        std.json.Bad { .. } => {
+            out_ok = false
+            out_err = "malformed IPC JSON"
+        }
+    }
+    FsListResult { ok: out_ok, path: out_path, parent: out_parent, error: out_err, entries }
+}
+
+fn parse_phase(s: str) -> OpPhase {
+    if s == "preparing" { OpPhase.Preparing }
+    else if s == "running" { OpPhase.Running }
+    else if s == "paused" { OpPhase.Paused }
+    else if s == "verifying" { OpPhase.Verifying }
+    else if s == "committing" { OpPhase.Committing }
+    else if s == "completed" { OpPhase.Completed }
+    else if s == "failed" { OpPhase.Failed }
+    else if s == "cancelled" { OpPhase.Cancelled }
+    else { OpPhase.Queued }
+}
+
+fn parse_op_result(raw: str) -> FsOpResult {
+    let ok = false
+    let msg = ""
+    let events: Vec<OperationEvent> = []
+    let lines = raw.lines()
+    for i in 0u64..lines.len() {
+        let ln = lines[i].trim()
+        if ln.len() == 0u64 { continue }
+        try {
+            let ln_b = std.bytes.of_str(ln)
+            let c = std.json.Cursor.new(ln_b.view_of())
+            let rtype = c.str_or("type", "")?
+            if rtype == "ok" {
+                ok = true
+                msg = c.str_or("message", "ok")?
+            } else if rtype == "error" {
+                ok = false
+                msg = c.str_or("message", "error")?
+            } else if rtype == "event" {
+                let op_id = c.u64_or("operation_id", 1u64)?
+                let kind_s = c.str_or("kind", "copy")?
+                let ph_s = c.str_or("phase", "running")?
+                let done = c.u64_or("completed_units", 0u64)?
+                let total = c.u64_or("total_units", 0u64)?
+                let rate = c.u64_or("rate_bps", 0u64)?
+                let ts = c.u64_or("timestamp_ms", 0u64)?
+                let kind = if kind_s == "move" { OpKind.Move } else { OpKind.Copy }
+                events.push(OperationEvent {
+                    operation_id: op_id,
+                    kind,
+                    phase: parse_phase(ph_s),
+                    completed_units: done,
+                    total_units: total,
+                    rate_bps: rate,
+                    timestamp_ns: ts * 1000000u64,
+                    error_code: 0u32,
+                })
+            }
+        } catch {
+            std.json.Bad { .. } => msg = "bad IPC JSON line"
+        }
+    }
+    FsOpResult { ok, message: msg, events }
+}
+
+pub fn fs_mkdir(exe: str, path: str) -> FsOpResult needs { std.sys.Process } {
+    parse_op_result(run_fs_cli(exe, ["--mkdir", path.clone()]))
+}
+
+pub fn fs_delete(exe: str, path: str) -> FsOpResult needs { std.sys.Process } {
+    parse_op_result(run_fs_cli(exe, ["--delete", path.clone()]))
+}
+
+pub fn fs_copy(exe: str, src: str, dst: str) -> FsOpResult needs { std.sys.Process } {
+    parse_op_result(run_fs_cli(exe, ["--copy", src.clone(), dst.clone()]))
+}
+
+pub fn join_win_path(dir: str, name: str) -> str {
+    if dir.len() == 0u64 { return name.clone() }
+    let last = dir.byte(dir.len() - 1u64)
+    if last == 92u8 || last == 47u8 { "$dir$name" } else { "$dir\\$name" }
+}
+
+/// Splits a real Windows path into display/navigation breadcrumb segments `(label, full_path)`.
+pub fn real_path_breadcrumbs(path: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if path.len() == 0u64 { return out }
+    let parts = path.split("\\")
+    let acc = ""
+    for i in 0u64..parts.len() {
+        let p = parts[i].clone()
+        if p.len() == 0u64 { continue }
+        if i == 0u64 {
+            acc = "$p\\"
+            out.push((p, acc.clone()))
+        } else {
+            acc = join_win_path(acc, p)
+            out.push((p, acc.clone()))
+        }
+    }
+    out
+}

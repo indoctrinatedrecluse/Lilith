@@ -1,0 +1,180 @@
+/// Reusable gothic UI controls built over `pkg/ui` primitives.
+/// Applies hover/pressed border & ink states from M0 findings (wrapping text in styled containers).
+namespace lilith
+
+/// Ornate bevelled pill button with gold rim & oxblood active state.
+pub fn gothic_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    active: bool,
+    disabled: bool,
+    move msg: Msg,
+) {
+    let bg = if disabled { c_stone() } else if active { c_oxblood() } else { c_stone_hi() }
+    let h_bg = if disabled { c_stone() } else if active { c_oxblood_hi() } else { ui.Color.srgb(52u8, 30u8, 36u8, 1.0) }
+    let p_bg = if disabled { c_stone() } else { c_oxblood_hi() }
+    let rim = if disabled { c_gold_hair() } else if active { c_gold() } else { c_gold_dim() }
+    let h_rim = if disabled { c_gold_hair() } else { c_gold_hi() }
+    let ink = if disabled { c_dim() } else if active { c_parchment() } else { c_ink() }
+
+    let box_st = v.style(ui.Style {
+        bg: .Some(bg),
+        hover_bg: .Some(h_bg),
+        pressed_bg: .Some(p_bg),
+        border_w: 1.0,
+        border: .Some(rim),
+        hover_border: .Some(h_rim),
+        pressed_border: .Some(c_gold_hi()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(10.0, 5.0),
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(ink),
+        font: ui.Font { scale: 0.88 },
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: box_st }) { mut v =>
+        v.text("${key}_lbl", label, txt_st)
+        if !disabled {
+            v.on_click(move msg)
+        }
+    }
+}
+
+/// Compact square icon/glyph button for navigation row (← → ↑ ↻).
+pub fn nav_glyph_btn(
+    mut v: ui.View<Msg>,
+    key: str,
+    glyph: str,
+    enabled: bool,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(if enabled { c_stone_hi() } else { c_stone() }),
+        hover_bg: .Some(if enabled { c_oxblood() } else { c_stone() }),
+        pressed_bg: .Some(if enabled { c_oxblood_hi() } else { c_stone() }),
+        border_w: 1.0,
+        border: .Some(if enabled { c_gold_dim() } else { c_gold_hair() }),
+        hover_border: .Some(if enabled { c_gold() } else { c_gold_hair() }),
+        radius: RADIUS_SM,
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(if enabled { c_gold() } else { c_dim() }),
+        font: ui.Font { scale: 0.98 },
+    })
+    v.row(key, ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${key}_g", glyph, txt_st)
+        if enabled {
+            v.on_click(move msg)
+        }
+    }
+}
+
+/// Left-rail workspace tab (Vault / Hunt / Rituals / Sanctum).
+pub fn workspace_tab(
+    mut v: ui.View<Msg>,
+    key: str,
+    glyph: str,
+    label: str,
+    active: bool,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(if active { c_oxblood() } else { ui.Color.clear() }),
+        hover_bg: .Some(if active { c_oxblood_hi() } else { c_stone_hi() }),
+        pressed_bg: .Some(c_oxblood_hi()),
+        border_w: if active { 1.0 } else { 0.0 },
+        border: .Some(if active { c_gold() } else { ui.Color.clear() }),
+        hover_border: .Some(c_gold_dim()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(10.0, 6.0),
+    })
+    let g_st = v.style(ui.Style {
+        color: .Some(if active { c_gold_hi() } else { c_gold_mid() }),
+        font: ui.Font { scale: 0.95 },
+    })
+    let l_st = v.style(ui.Style {
+        color: .Some(if active { c_parchment() } else { c_ink() }),
+        font: ui.Font { scale: 0.92 },
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 9.0, align: .Center, style: st }) { mut v =>
+        v.text("${key}_g", glyph, g_st)
+        v.text("${key}_l", label, l_st)
+        v.on_click(move msg)
+    }
+}
+
+/// Left-rail quick-access link.
+pub fn rail_link(
+    mut v: ui.View<Msg>,
+    key: str,
+    glyph: str,
+    label: str,
+    active: bool,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(if active { c_crimson_dim() } else { ui.Color.clear() }),
+        hover_bg: .Some(c_stone_hi()),
+        border_w: if active { 1.0 } else { 0.0 },
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(10.0, 4.0),
+    })
+    let g_st = v.style(ui.Style { color: .Some(if active { c_gold() } else { c_muted() }), font: ui.Font { scale: 0.85 } })
+    let l_st = v.style(ui.Style { color: .Some(if active { c_parchment() } else { c_ink() }), font: ui.Font { scale: 0.88 } })
+    v.row(key, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, style: st }) { mut v =>
+        v.text("${key}_g", glyph, g_st)
+        v.text("${key}_l", label, l_st)
+        v.on_click(move msg)
+    }
+}
+
+/// Left-rail drive entry with antique-gold capacity meter.
+pub fn drive_row(
+    mut v: ui.View<Msg>,
+    key: str,
+    d: DriveInfo,
+    active: bool,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(if active { c_crimson_dim() } else { ui.Color.clear() }),
+        hover_bg: .Some(c_stone_hi()),
+        border_w: if active { 1.0 } else { 0.0 },
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(10.0, 4.0),
+    })
+    let title_st = v.style(ui.Style { color: .Some(if active { c_parchment() } else { c_ink() }), font: ui.Font { scale: 0.85 } })
+    let free_st = v.style(ui.Style { color: .Some(c_dim()), font: ui.Font { scale: 0.72 } })
+    let pct = d.used_pct
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 3.0, style: st }) { mut v =>
+        v.row("${key}_top", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("${key}_lbl", d.label, title_st)
+            v.text("${key}_free", d.free_label, free_st)
+        }
+        v.canvas("${key}_bar", ui.Size { w: 164.0, h: 6.0 }) { mut c, _ =>
+            paint_progress_bar(mut c, 164.0, 6.0, pct, true, false)
+        }
+        if d.real_path.len() > 0u64 {
+            v.on_click(Msg.NavigatePath { path: d.real_path.clone() })
+        } else {
+            v.on_click(Msg.Navigate { loc_id: d.loc_id })
+        }
+    }
+}
+
+/// Small gothic badge pill (e.g., workspace name or status tag).
+pub fn badge_pill(mut v: ui.View<Msg>, key: str, text: str, crimson_bg: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(if crimson_bg { c_oxblood() } else { c_stone_hi() }),
+        border_w: 1.0,
+        border: .Some(if crimson_bg { c_gold() } else { c_gold_dim() }),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(8.0, 3.0),
+    })
+    let t_st = v.style(ui.Style { color: .Some(c_parchment()), font: ui.Font { scale: 0.78 } })
+    v.row(key, ui.Box { w: .Hug, h: .Hug, align: .Center, style: st }) { mut v =>
+        v.text("${key}_t", text, t_st)
+    }
+}

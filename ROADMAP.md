@@ -1,0 +1,157 @@
+# Lilith — POC Roadmap & Milestone Log
+
+Detailed checklist and milestone tracker for all M-phases (`M0`–`M5`) leading up to the initial **The Cathedral** POC.
+
+---
+
+## Overview
+
+| Milestone | Status | Work | Exit Condition |
+|---|---|---|---|
+| **M0 — Technical Validation** | `[x]` Complete | Minimal Blood Windows app; verify windowing, input, fonts, canvas, GPU/shaders, texture composition, and frame scheduling. Spike a 3D scene-to-texture path. | Known-good Windows build and documented rendering decision. |
+| **M1 — Cathedral Shell** | `[x]` Complete | Single-pane spatial shell: navigation rail, breadcrumbs, toolbar, content surface, preview/inspector, operation tray, theme tokens, and components. | Visually coherent explorer shell using sample data. |
+| **M2 — Living Relics** | `[x]` Complete | Animation Director; real 3D chalice & vampire scenes; simulated events drive fill, turbulence, glow, and character animation. | Two convincing real-time 3D scenes respond smoothly to simulated progress. |
+| **M3 — Vault Opens** | `[x]` Complete | Minimal V filesystem domain/bridge; enumerate directories, navigate, select entries, and basic copy/move/mkdir/delete with events. | Real filesystem browsing and operations drive vampire animation. |
+| **M4 — Hunt Begins** | `[~]` In progress | Rust HTTP/HTTPS service and Blood-facing controls/events implemented; final interaction verification remains. | Real download progress drives chalice; completed file visible in explorer. |
+| **M5 — POC Integration** | `[ ]` Planned | Unify operation presentation; polish transitions and error/empty/paused/completed states; package Windows build. | End-to-end Lilith demonstration meeting all POC acceptance criteria. |
+
+---
+
+## POC Acceptance Criteria (§7 — The Cathedral)
+
+- [x] Windows desktop build launches into a recognizably Lilith-branded gothic interface.
+- [x] Explorer has one main location view, breadcrumb path, left navigation, and a conventional toolbar.
+- [x] Users can navigate folders, select/open items, and switch between grid and details/list views.
+- [x] Chalice is a real 3D object; liquid visibly responds to simulated progress *(real download feed completes in M4)*.
+- [x] Vampire is a real 3D animated character; awakening is driven by simulated and real file-operation progress *(procedural stand-in ready for Blender `.glb` swap)*.
+- [x] A real local directory can be browsed through V (`lilith-fs-v.exe`).
+- [ ] A real HTTP/HTTPS download can be started and its progress displayed (`M4`).
+- [ ] One unified operation center displays concurrent real download and filesystem operations (`M5`).
+
+---
+
+## [x] M0 — Technical Validation (Complete, 2027-01-01)
+
+Detailed log: [docs/m0-validation.md](docs/m0-validation.md)
+
+### Checklist
+- [x] Record exact Blood compiler/runtime/package versions (`Blood 0.0.30`, `Rust 1.101.0`, `V 0.5.3`, `LLVM/Clang 23.1.7`, `MSVC 14.52.37025`, `Windows SDK 10.0.26100.0`).
+- [x] Update toolchains cleanly (`Blood 0.0.25 → 0.0.30` SHA-256 verified, `Rust 1.100.1 → 1.101.0`).
+- [x] Build and run a minimal Windows x64 native window (`build/lilith-m0.exe`, **1.74 MB**, zero external DLLs, ~11s build, `ExitCode: 0`).
+- [x] Verify resizing, DPI scaling (`960×600` pt → `1440×900` px @ 1.5×), input, focus, and window lifecycle.
+- [x] Render custom fonts (`Palatino Linotype` via `ui.FACE_USER`, measured `83.765625` pt), vector ornaments (`v.canvas`), images, and alpha-composited panels.
+- [x] Audit Blood Windows D3D12 shader/GPU source (`pkg/ui/win/d3d12_win.c`, `shaders.hlsl`, `ui_win.h`).
+- [x] Spike a genuine 3D mesh with camera, depth buffer, material, lighting, and `UI_CAP_EXTERNAL_TEX` render-to-texture composition (`~297–308 µs` raster, `~450–730 µs` upload, `5,184,000 / 5,184,000` bytes exact readback).
+- [x] Document limitations and lock rendering decision (**Blood `pkg/ui`** for shell + **Rust/`wgpu`** offscreen 3D renderer).
+
+### Key Findings
+- Blood's D3D12 backend compiles 7 fixed 2D instanced PSOs (`DepthEnable = FALSE`, `CullMode = NONE`, no user HLSL/DXIL emitter).
+- Supported caps: `CAP_EXTERNAL_TEX` (CPU BGRA8/RGBA8 upload), `CAP_GLASS`, `CAP_SHADER_RELOAD`, `CAP_UI_SCALE`, `CAP_HOTKEYS`. Unset: `CAP_QUAD_FROST`, `CAP_HAPTICS`.
+- Environment note: `BloodPATH=C:\blood\bin` is set instead of adding `C:\blood\bin` and `C:\Program Files\LLVM\bin` to `PATH`.
+
+---
+
+## [x] M1 — Cathedral Shell (Complete, 2027-01-01)
+
+Detailed log: [docs/m1-cathedral-shell.md](docs/m1-cathedral-shell.md)
+
+### Checklist
+- [x] Create gothic design tokens (`app/theme/tokens.blood`: obsidian, stone, oxblood velvet, antique gold, silver, parchment ink).
+- [x] Build GPU-drawn vector ornaments and icons (`app/components/ornaments.blood`: winged crest, filigree rules, folder/image/3D-relic/SVG/archive/doc icons, animated progress pulse bar).
+- [x] Build reusable controls (`app/components/controls.blood`: bevelled gothic button, nav glyph button, workspace tab, quick-access link, drive row with capacity bar, badge pill).
+- [x] Build single-pane spatial shell (`app/shell/shell.blood`): top chrome, nav row (Back/Forward/Up/Refresh + clickable breadcrumbs + live search), context-sensitive toolbar, left rail (`Vault`, `Hunt`, `Rituals`, `Sanctum`), and persistent bottom download tray.
+- [x] Implement sample hierarchical explorer (`app/shell/model.blood`), **Grid** and **Details/List** views, empty/no-match state, and collapsible **Preview/Inspector** panel (`app/workspaces/vault.blood`).
+- [x] Implement cohesive secondary workspaces (`app/workspaces/secondary.blood`): **The Hunt**, **The Rituals**, and **The Sanctum** (`Full` / `Reduced` / `Instant` animation intensity + diagnostics).
+- [x] Wire keyboard navigation (`Arrows`, `Enter`, `Backspace`, `Delete`, `Ctrl+A`, `Ctrl+1`/`2`, `Ctrl+P`, `Escape`) and idle 3D update gating.
+- [x] Upgrade text layout from `OutlineText` (`step_with`) to native **DirectWrite measurement (`step_host_with`)**.
+- [x] Verify `blood check`, `blood lint` (0 errors, 0 warnings), build (`build/lilith.exe`, **1.88 MB**), and visually inspect all 5 `1920×1140` D3D12 views.
+
+---
+
+## [x] M2 — Living Relics (Complete, 2027-01-01)
+
+Detailed log: [docs/m2-living-relics.md](docs/m2-living-relics.md)
+
+### Checklist
+- [x] Define normalized semantic operation event model (`app/animation/director.blood`: `OpKind`, `OpPhase`, `OperationEvent`).
+- [x] Implement Blood-side **Animation Director** with frame-rate-independent exponential damping (`director_apply_event`, `director_step`).
+- [x] Scaffold Rust `wgpu 31.0.1` offscreen 3D renderer crate (`engines/renderer-wgpu/` → `build/lilith_r3d.dll`, **7.01 MB**, running live on **`Vulkan (Intel(R) Graphics)`** with DX12 enabled).
+- [x] Author linear-RGB WGSL shader (`src/shader.wgsl`) rendering into `Bgra8UnormSrgb` (gothic arch backdrop, flickering candle key + moonlight fill + crimson rim, Fresnel gold, rippling blood liquid, ruby cabochons, emissive vampire eyes, golden embers).
+- [x] Build verified outward-CCW high-tessellation procedural 3D scenes (`src/mesh.rs`):
+  - [x] **The Relic Chalice** (`~2.52 ms` render + `0.84 ms` upload @ `384×384`): stepped lathe goblet, knop, collar, filigree, rising crimson blood liquid, droplets, embers, completion halo ring.
+  - [x] **The Awakening Vampire** (`~1.39–1.43 ms` render + `0.78–1.16 ms` upload @ `384×384`): procedural rig stand-in driven by breath, head pitch/lift, eyelid parting + natural blink, hair sway, and crimson/gold eye emissive glow.
+- [x] Build dynamic C ABI bridge (`bridges/rust/r3d_bridge.c` + `app/shell/r3d.blood`) with graceful CPU chalice fallback if `lilith_r3d.dll` is absent.
+- [x] Wire dual `UI_CAP_EXTERNAL_TEX` slots (`slot 1` = Chalice, `slot 2` = Vampire) into **The Hunt**, **The Rituals**, and **The Vault Inspector** with interactive simulation controls (`Pause`, `+20%`, `Complete`, `Reset`, `Sleep`, `Stir`, `Awaken`).
+- [x] Visually verify all 4 end-to-end `1920×1140` views (`m2-hunt-chalice.png`, `m2-rituals-sleep.png`, `m2-rituals-awake.png`, `m2-vault-vamp.png`).
+- [ ] *(Optional asset upgrade, non-blocking for M4/M5)* Swap procedural vampire bust for a bespoke Blender `.glb` character or Mixamo rigged humanoid inside `engines/renderer-wgpu/`.
+
+---
+
+## [x] M3 — Vault Opens (Complete, 2027-01-01)
+
+Detailed log: [docs/m3-vault-opens.md](docs/m3-vault-opens.md)
+
+### Checklist
+- [x] Define narrow, versioned JSON-lines IPC protocol (`shared/protocol/v1.md`, `v: 1`) with zero shared structs or FFI between Blood and V.
+- [x] Implement V filesystem engine (`engines/filesystem-v/main.v` → `build/lilith-fs-v.exe`, **389 KB**, compiled with `v -prod -cc msvc`):
+  - [x] `ping`, `drives`, `list` (folders first, sizes, extensions, timestamps, parent path), `mkdir`, `delete`, `move`, `quit`.
+  - [x] Chunked `copy` (64 KiB chunks) emitting streaming `OperationEvent` progress lines with real bytes/sec.
+  - [x] Support both persistent `stdin`/`stdout` JSON-lines IPC and one-shot CLI flags.
+- [x] Implement Blood IPC client (`app/shell/fs_ipc.blood`) using `std.sys.run_bytes` + `std.json.Cursor` with auto-detection (`--sample` fallback) and file-type classification.
+- [x] Keep `shell_on` pure via pending FS command queue (`pending_fs_cmd`/`arg`/`arg2`); execute real disk ops in `main.blood`. **Correction:** the V engine emits progress lines during copy, but the current Blood M3 client uses one-shot `run_bytes`, so the UI consumes those events after the operation returns rather than live.
+- [x] Wire live Windows drive rail, real Quick Access links (`Lilith`, `%USERPROFILE%\Desktop`, `Downloads`, `Documents`, `Pictures`), real-path breadcrumbs, Back/Forward/Up/Refresh, `+ New Folder`, `Duplicate`/`Copy`, and `Delete`.
+- [x] Verify V-engine E2E `--mkdir` → `--copy` (**34 live `OperationEvent`s**, exact **2,048,512 bytes**) → `--delete`.
+- [x] Make ordinary `delete` non-recursive; populated folders return an I/O error instead of being recursively erased.
+- [x] Visually verify real-directory `1920×1140` views (`m3-real-grid.png`, `m3-real-details.png`, `m3-real-shader.png`).
+
+---
+
+## [~] M4 — Hunt Begins (In Progress)
+
+Detailed log: [docs/m4-hunt-begins.md](docs/m4-hunt-begins.md)
+
+### Work Completed
+- [x] Extend [shared/protocol/v1.md](shared/protocol/v1.md) with `download_start`, `download_pause`, `download_resume`, `download_cancel`, and `download_status`.
+- [x] Add Rust HTTP/HTTPS service (`engines/downloads-rust/` → `build/lilith-dl-rs.exe`) with streaming bodies, `Range` resume, `.part` files, throughput/progress fields, and structured network/HTTP/I/O errors.
+- [x] Emit normalized JSON-lines lifecycle events and support persistent stdio IPC plus `--download <URL> <DEST>` one-shot mode.
+- [x] Add Blood client and Windows pipe bridge (`app/shell/dl_ipc.blood`, `bridges/rust/dl_bridge.c`); keep reducer actions queued and perform IPC in the main loop.
+- [x] Add URL start, default `%USERPROFILE%\Downloads` destination, pause/resume/cancel, and live operation tray/chalice progress.
+- [x] Verify a local HTTP transfer of **1,550,000 bytes** with exact SHA-256: `17c35524b6d670e32db29a866a40e7241ddabfb664ada1bf8ff20f9485c29970`.
+- [x] Verify slow-server resume/pause/resume (**4,518,000 bytes**, exact SHA-256) and cancel with `.part` retention.
+- [x] Verify one-shot CLI transfer and app startup with persistent service connected.
+- [x] Run `cargo build --release --offline`, `blood check`, `blood lint`, build `build/lilith.exe`, and launch the Hunt workspace with the Rust service connected.
+
+### Remaining M4 Gaps
+- [ ] Add a destination picker and a user-facing retry/open-in-Vault action. Current transfers use a generated `.download` filename under Downloads; the Vault refreshes automatically when it is already showing Downloads.
+- [ ] Capture a final M4 screenshot after a real transfer is started from the Hunt UI and verify the completed entry in Vault.
+
+### Exit Condition
+- Real HTTP/HTTPS download progress drives **The Relic Chalice** live; completed file is visible and selectable inside **The Vault**.
+
+---
+
+## [ ] M5 — POC Integration (Planned)
+
+### Planned Work
+- [ ] Unify concurrent download (`M4`) and filesystem (`M3`) operations into one cohesive operation center across the bottom tray, **The Hunt**, and **The Rituals** (showing concurrent live progress, speed/status, pause/cancel, and history).
+- [ ] Polish transitions and all edge states: error banners/recovery, empty folders, no-search-match states, paused transfers, cancelled/failed ops, and completion flourishes.
+- [ ] Add in-app **Open Folder / Reveal File** handoff from completed downloads in **The Hunt** straight into **The Vault**.
+- [ ] Implement real **Rename (`F2`)** and **Cut/Paste (`Ctrl+X`/`Ctrl+V`)** actions through the V filesystem engine.
+- [ ] Verify idle/minimized/occluded GPU throttling and `The Sanctum` `Reduced`/`Instant` modes keep CPU/GPU usage near zero when inactive.
+- [ ] Add `--version` / diagnostics summary and clean Windows packaging script (`packaging/`): bundles `lilith.exe`, `lilith_r3d.dll`, `lilith-fs-v.exe`, `lilith-dl-rs.exe`, and run instructions.
+- [ ] Run full end-to-end POC acceptance walkthrough and capture final showcase screenshots.
+
+### Exit Condition
+- End-to-end Lilith demonstration passing every checkbox in **POC Acceptance Criteria** above.
+
+---
+
+## Deferred Beyond POC
+
+- Torrent / magnet download workflows
+- Browser extensions and media extraction
+- Comprehensive archive-format coverage (beyond basic inspection/extract hooks)
+- Plugin marketplace / scripting ecosystem
+- Full indexing, duplicate detection, and advanced search
+- Enterprise-grade crash/recovery guarantees
+- Deep performance tuning, virtualized 10k+ row scrolling, native OLE drag-and-drop, and shared DXGI/D3D12 zero-copy texture handles

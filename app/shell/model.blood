@@ -1,0 +1,659 @@
+/// Lilith M1 shell state, sample hierarchical filesystem, downloads, operations, and
+/// reusable 3D chalice software rasterizer (feeding Blood's `UI_CAP_EXTERNAL_TEX` slot).
+namespace lilith
+
+pub const TEX_W: u64 = 384u64
+pub const TEX_H: u64 = 384u64
+
+@derive(Copy, Eq)
+pub enum Workspace { Vault, Hunt, Rituals, Sanctum }
+
+@derive(Copy, Eq)
+pub enum ViewMode { Grid, Details }
+
+@derive(Copy, Eq)
+pub enum SortField { Name, Kind, Size, Modified }
+
+@derive(Copy, Eq)
+pub enum AnimIntensity { Full, Reduced, Instant }
+
+@derive(Copy, Eq)
+pub enum EntryKind { Folder, Image, Model3D, Vector, Archive, Document }
+
+pub fn entry_kind_code(k: EntryKind) -> u8 {
+    match k {
+        EntryKind.Folder => 0u8
+        EntryKind.Image => 1u8
+        EntryKind.Model3D => 2u8
+        EntryKind.Vector => 3u8
+        EntryKind.Archive => 4u8
+        EntryKind.Document => 5u8
+    }
+}
+
+pub fn entry_kind_label(k: EntryKind) -> str {
+    match k {
+        EntryKind.Folder => "Folder"
+        EntryKind.Image => "Image"
+        EntryKind.Model3D => "3D Relic"
+        EntryKind.Vector => "Vector"
+        EntryKind.Archive => "Archive"
+        EntryKind.Document => "Document"
+    }
+}
+
+pub struct Entry {
+    pub id: u64
+    pub parent_id: u64
+    pub name: str
+    pub kind: EntryKind
+    pub ext_label: str
+    pub size_bytes: u64
+    pub size_label: str
+    pub meta_label: str
+    pub modified: str
+    pub target_loc: u64 // > 0 when Folder navigates to this location id
+    pub is_relic_3d: bool
+    pub full_path: str = ""
+}
+
+pub struct Location {
+    pub id: u64
+    pub parent_id: u64
+    pub name: str
+    pub path: str
+}
+
+pub struct DriveInfo {
+    pub loc_id: u64
+    pub label: str
+    pub used_pct: f32
+    pub free_label: str
+    pub real_path: str = ""
+}
+
+pub struct DownloadItem {
+    pub id: u64
+    pub filename: str
+    pub progress: f32
+    pub speed_label: str
+    pub size_label: str
+    pub eta_label: str
+    pub paused: bool
+    pub done: bool
+}
+
+pub struct RitualItem {
+    pub id: u64
+    pub verb: str
+    pub detail: str
+    pub status: str
+    pub pct: f32
+}
+
+@derive(Eq)
+pub enum Msg {
+    SetWorkspace { ws: Workspace }
+    Navigate { loc_id: u64 }
+    NavigatePath { path: str }
+    GoBack
+    GoForward
+    GoUp
+    Refresh
+    SetView { mode: ViewMode }
+    CycleSort
+    ToggleInspector
+    SetSearch { text: str }
+    ClearSearch
+    SelectEntry { id: u64 }
+    OpenEntry { id: u64 }
+    OpenSelected
+    SelectAll
+    MoveSel { delta: i32 }
+    ToggleDownloadPause { id: u64 }
+    TogglePrimaryDownload
+    StartRealDownload
+    CancelRealDownload
+    ClearClipboardNotice
+    NewFolderStub
+    CopySelected
+    DeleteSelected
+    SetAnim { mode: AnimIntensity }
+    SimDownloadStep
+    SimDownloadComplete
+    SimVampireLevel { pct: u64 }
+    ResetChalice
+    Quit
+}
+
+pub struct State {
+    pub tex: ui.ImageId
+    pub tex_vampire: ui.ImageId
+    pub director: DirectorState = DirectorState {}
+    pub r3d_backend: str = "Fallback CPU"
+    pub r3d_active: bool = false
+    pub fs_mode: bool = false
+    pub fs_exe: str = ""
+    pub dl_handle: u64 = 0u64
+    pub dl_next_operation: u64 = 9000u64
+    pub dl_url: str = ""
+    pub dl_destination: str = ""
+    pub dl_active_operation: u64 = 0u64
+    pub pending_dl_cmd: str = ""
+    pub pending_dl_operation: u64 = 0u64
+    pub current_path: str = ""
+    pub parent_path: str = ""
+    pub path_history: Vec<str> = []
+    pub path_history_ix: u64 = 0u64
+    pub user_home: str = ""
+    pub pending_fs_cmd: str = "" // "list" | "mkdir" | "copy" | "delete"
+    pub pending_fs_arg: str = ""
+    pub pending_fs_arg2: str = ""
+    pub workspace: Workspace = Workspace.Vault
+    pub view_mode: ViewMode = ViewMode.Grid
+    pub sort_field: SortField = SortField.Name
+    pub sort_asc: bool = true
+    pub show_inspector: bool = true
+    pub anim_mode: AnimIntensity = AnimIntensity.Full
+    pub current_loc: u64 = 12u64 // Start in D:\Artworks\Gothic (matches Figure A1)
+    pub history: Vec<u64> = []
+    pub history_ix: u64 = 0u64
+    pub selected_id: u64 = 106u64 // Lilith_001.png pre-selected
+    pub all_selected: bool = false
+    pub search: str = ""
+    pub status_msg: str = "Ready • M2 Living Relics (wgpu + Animation Director)"
+    pub last_click_id: u64 = 0u64
+    pub last_click_ns: u64 = 0u64
+    pub chalice_angle: f32 = 0.35
+    pub chalice_progress: f32 = 0.674
+    pub last_raster_us: u64 = 0u64
+    pub last_vampire_us: u64 = 0u64
+    pub last_upload_us: u64 = 0u64
+    pub frames: u64 = 0u64
+    pub next_id: u64 = 500u64
+    pub locations: Vec<Location> = []
+    pub entries: Vec<Entry> = []
+    pub drives: Vec<DriveInfo> = []
+    pub downloads: Vec<DownloadItem> = []
+    pub rituals: Vec<RitualItem> = []
+}
+
+fn loc(id: u64, parent_id: u64, name: str, path: str) -> Location {
+    Location { id, parent_id, name: name.clone(), path: path.clone() }
+}
+
+fn folder(id: u64, parent_id: u64, name: str, items: str, modified: str, target_loc: u64) -> Entry {
+    Entry {
+        id,
+        parent_id,
+        name: name.clone(),
+        kind: EntryKind.Folder,
+        ext_label: "Folder",
+        size_bytes: 0u64,
+        size_label: items.clone(),
+        meta_label: items.clone(),
+        modified: modified.clone(),
+        target_loc,
+        is_relic_3d: false,
+        full_path: "",
+    }
+}
+
+fn file(
+    id: u64,
+    parent_id: u64,
+    name: str,
+    kind: EntryKind,
+    ext_label: str,
+    size_bytes: u64,
+    size_label: str,
+    meta_label: str,
+    modified: str,
+    is_relic_3d: bool,
+) -> Entry {
+    Entry {
+        id,
+        parent_id,
+        name: name.clone(),
+        kind,
+        ext_label: ext_label.clone(),
+        size_bytes,
+        size_label: size_label.clone(),
+        meta_label: meta_label.clone(),
+        modified: modified.clone(),
+        target_loc: 0u64,
+        is_relic_3d,
+        full_path: "",
+    }
+}
+
+pub fn initial_state(tex: ui.ImageId, tex_vampire: ui.ImageId) -> State {
+    let locs: Vec<Location> = [
+        loc(1u64, 0u64, "This PC", "This PC"),
+        loc(2u64, 1u64, "Windows (C:)", "C:\\"),
+        loc(3u64, 1u64, "Data (D:)", "D:\\"),
+        loc(4u64, 1u64, "Media (E:)", "E:\\"),
+        loc(5u64, 1u64, "Archives (F:)", "F:\\"),
+        loc(6u64, 2u64, "Desktop", "C:\\Users\\Lilith\\Desktop"),
+        loc(7u64, 2u64, "Downloads", "C:\\Users\\Lilith\\Downloads"),
+        loc(8u64, 2u64, "Documents", "C:\\Users\\Lilith\\Documents"),
+        loc(9u64, 2u64, "Pictures", "C:\\Users\\Lilith\\Pictures"),
+        loc(10u64, 3u64, "Projects", "D:\\Projects"),
+        loc(11u64, 3u64, "Artworks", "D:\\Artworks"),
+        loc(12u64, 11u64, "Gothic", "D:\\Artworks\\Gothic"),
+        loc(13u64, 12u64, "Characters", "D:\\Artworks\\Gothic\\Characters"),
+        loc(14u64, 12u64, "Environments", "D:\\Artworks\\Gothic\\Environments"),
+        loc(15u64, 12u64, "Props", "D:\\Artworks\\Gothic\\Props"),
+        loc(16u64, 12u64, "Textures", "D:\\Artworks\\Gothic\\Textures"),
+        loc(17u64, 12u64, "Renders", "D:\\Artworks\\Gothic\\Renders"),
+    ]
+
+    let ents: Vec<Entry> = [
+        // This PC
+        folder(10u64, 1u64, "Windows (C:)", "412 GB / 1 TB", "Today", 2u64),
+        folder(11u64, 1u64, "Data (D:)", "1.4 TB / 2 TB", "Today", 3u64),
+        folder(12u64, 1u64, "Media (E:)", "2.8 TB / 4 TB", "Yesterday", 4u64),
+        folder(13u64, 1u64, "Archives (F:)", "940 GB / 2 TB", "28 Dec", 5u64),
+
+        // Data (D:)
+        folder(20u64, 3u64, "Artworks", "5 folders", "Today, 14:27", 11u64),
+        folder(21u64, 3u64, "Projects", "8 items", "Today, 13:55", 10u64),
+
+        // D:\Artworks
+        folder(30u64, 11u64, "Gothic", "10 items", "Today, 14:27", 12u64),
+
+        // D:\Artworks\Gothic (primary showcase location)
+        folder(101u64, 12u64, "Characters", "12 items", "Today, 12:18", 13u64),
+        folder(102u64, 12u64, "Environments", "27 items", "Yesterday, 22:04", 14u64),
+        folder(103u64, 12u64, "Props", "58 items", "Yesterday, 19:41", 15u64),
+        folder(104u64, 12u64, "Textures", "134 items", "29 Dec, 16:08", 16u64),
+        folder(105u64, 12u64, "Renders", "42 items", "28 Dec, 09:15", 17u64),
+        file(106u64, 12u64, "Lilith_001.png", EntryKind.Image, "PNG Image", 8808038u64, "8.4 MB", "4096 × 4096 px", "Today, 14:27", false),
+        file(107u64, 12u64, "Chalice_Model.blend", EntryKind.Model3D, "Blender Scene", 33239859u64, "31.7 MB", "48k tris • PBR Gold", "Today, 13:42", true),
+        file(108u64, 12u64, "Cathedral.glb", EntryKind.Model3D, "glTF Binary", 149526937u64, "142.6 MB", "LOD0 • 12 materials", "Yesterday, 21:55", true),
+        file(109u64, 12u64, "Vampire_Idle.fbx", EntryKind.Model3D, "FBX Rig", 82732646u64, "78.9 MB", "64 bones • 3 clips", "Yesterday, 18:10", true),
+        file(110u64, 12u64, "Symbol.svg", EntryKind.Vector, "SVG Vector", 114688u64, "112 KB", "512 × 512 viewBox", "27 Dec, 14:03", false),
+
+        // Characters
+        file(130u64, 13u64, "Lilith_BaseMesh.blend", EntryKind.Model3D, "Blender Scene", 62914560u64, "60.0 MB", "Humanoid rig • facial", "Today, 11:12", true),
+        file(131u64, 13u64, "Awakening_Clip.fbx", EntryKind.Model3D, "FBX Anim", 20971520u64, "20.0 MB", "120 frames • 30 fps", "29 Dec, 23:05", true),
+        file(132u64, 13u64, "Velvet_Cloak_Sim.png", EntryKind.Image, "PNG Image", 6291456u64, "6.0 MB", "2048 × 2048 px", "28 Dec, 17:44", false),
+
+        // Environments
+        file(140u64, 14u64, "Nave_Arch_Modular.glb", EntryKind.Model3D, "glTF Binary", 44040192u64, "42.0 MB", "CC0 Poly Haven base", "Yesterday, 20:10", true),
+        file(141u64, 14u64, "StainedGlass_Rose.png", EntryKind.Image, "PNG Image", 14680064u64, "14.0 MB", "4096 × 4096 emissive", "29 Dec, 15:20", false),
+        file(142u64, 14u64, "Cathedral_Notes.md", EntryKind.Document, "Markdown", 18432u64, "18 KB", "Lighting & fog spec", "27 Dec, 08:30", false),
+
+        // Props
+        file(150u64, 15u64, "Gold_Chalice_Hero.glb", EntryKind.Model3D, "glTF Binary", 19922944u64, "19.0 MB", "Separate gem + liquid", "Yesterday, 19:41", true),
+        file(151u64, 15u64, "Candelabra_Tall.glb", EntryKind.Model3D, "glTF Binary", 12582912u64, "12.0 MB", "3 flame anchors", "26 Dec, 18:00", false),
+
+        // Textures
+        file(160u64, 16u64, "BlackMarble_Albedo.png", EntryKind.Image, "PNG Image", 24117248u64, "23.0 MB", "4K ambientCG CC0", "29 Dec, 16:08", false),
+        file(161u64, 16u64, "OxbloodVelvet_Normal.png", EntryKind.Image, "PNG Image", 18874368u64, "18.0 MB", "4K tangent normal", "29 Dec, 16:05", false),
+
+        // Renders
+        file(170u64, 17u64, "Sanctum_Concept_v3.png", EntryKind.Image, "PNG Image", 11534336u64, "11.0 MB", "3840 × 2160 px", "28 Dec, 09:15", false),
+
+        // Downloads
+        file(70u64, 7u64, "PolyHaven_HDRI_Pack.zip", EntryKind.Archive, "ZIP Archive", 429496729u64, "409.6 MB", "14 EXR sky domes", "Today, 09:12", false),
+        file(71u64, 7u64, "Blood_0.0.30_Win64.zip", EntryKind.Archive, "ZIP Archive", 52428800u64, "50.0 MB", "Verified SHA-256", "Today, 14:02", false),
+
+        // Projects
+        folder(1001u64, 10u64, "Lilith", "M1 Shell", "Today, 14:11", 12u64),
+        file(1002u64, 10u64, "m0-validation.md", EntryKind.Document, "Markdown", 6144u64, "6 KB", "D3D12 findings", "Today, 14:08", false),
+
+        // Desktop / Documents / Pictures / Drives
+        file(60u64, 6u64, "Lilith_Shortcut.lnk", EntryKind.Document, "Shortcut", 2048u64, "2 KB", "Target: lilith.exe", "Today", false),
+        file(80u64, 8u64, "Architecture_Draft.md", EntryKind.Document, "Markdown", 12288u64, "12 KB", "IPC protocol notes", "Yesterday", false),
+        file(90u64, 9u64, "M0_Chalice_Capture.png", EntryKind.Image, "PNG Image", 108544u64, "106 KB", "1440 × 900 px", "Today, 14:07", true),
+        file(40u64, 4u64, "Ambience_Cathedral.flac", EntryKind.Archive, "Audio Archive", 94371840u64, "90.0 MB", "24-bit • 96 kHz", "25 Dec", false),
+        file(50u64, 5u64, "Vault_Backup_2026.tar", EntryKind.Archive, "TAR Archive", 1073741824u64, "1.0 GB", "Cold snapshot", "20 Dec", false),
+    ]
+
+    let drives: Vec<DriveInfo> = [
+        DriveInfo { loc_id: 2u64, label: "Windows (C:)", used_pct: 0.41, free_label: "588 GB free" },
+        DriveInfo { loc_id: 3u64, label: "Data (D:)", used_pct: 0.70, free_label: "600 GB free" },
+        DriveInfo { loc_id: 4u64, label: "Media (E:)", used_pct: 0.70, free_label: "1.2 TB free" },
+        DriveInfo { loc_id: 5u64, label: "Archives (F:)", used_pct: 0.47, free_label: "1.06 TB free" },
+    ]
+
+    let dls: Vec<DownloadItem> = [
+        DownloadItem { id: 1u64, filename: "The Crimson Archive.iso", progress: 0.674, speed_label: "18.4 MB/s", size_label: "2.1 GB / 3.1 GB", eta_label: "ETA 00:00:53", paused: false, done: false },
+        DownloadItem { id: 2u64, filename: "Cathedral_Stone_4K_PBR.zip", progress: 0.312, speed_label: "6.2 MB/s", size_label: "390 MB / 1.25 GB", eta_label: "ETA 00:02:18", paused: false, done: false },
+        DownloadItem { id: 3u64, filename: "Vampire_Rig_Blockout.glb", progress: 1.0, speed_label: "Complete", size_label: "24.8 MB / 24.8 MB", eta_label: "Verified", paused: false, done: true },
+    ]
+
+    let rits: Vec<RitualItem> = [
+        RitualItem { id: 1u64, verb: "COPY", detail: "Textures/Marble_4K  ->  D:\\Artworks\\Gothic\\Textures", status: "Running • Awakening 54%", pct: 0.54 },
+        RitualItem { id: 2u64, verb: "EXTRACT", detail: "PolyHaven_HDRI_Pack.zip  ->  Environments\\Sky", status: "Queued", pct: 0.0 },
+        RitualItem { id: 3u64, verb: "VERIFY", detail: "Blood_0.0.30_Win64.zip  (SHA-256)", status: "Completed", pct: 1.0 },
+    ]
+
+    State {
+        tex,
+        tex_vampire,
+        history: [12u64],
+        history_ix: 0u64,
+        locations: locs,
+        entries: ents,
+        drives,
+        downloads: dls,
+        rituals: rits,
+    }
+}
+
+pub fn find_location_ix(s: State, loc_id: u64) -> Option<u64> {
+    for i in 0u64..s.locations.len() {
+        if s.locations[i].id == loc_id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn find_entry_ix(s: State, id: u64) -> Option<u64> {
+    for i in 0u64..s.entries.len() {
+        if s.entries[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn breadcrumb_chain(s: State) -> Vec<u64> {
+    let rev: Vec<u64> = []
+    let cur = s.current_loc
+    let guard: u64 = 0u64
+    while cur != 0u64 && guard < 16u64 {
+        rev.push(cur)
+        guard += 1u64
+        match find_location_ix(s, cur) {
+            .Some(ix) => cur = s.locations[ix].parent_id
+            .None => cur = 0u64
+        }
+    }
+    let out: Vec<u64> = []
+    let n = rev.len()
+    for i in 0u64..n {
+        out.push(rev[n - 1u64 - i])
+    }
+    out
+}
+
+fn contains_ci(hay: str, needle: str) -> bool {
+    if needle.len() == 0u64 { return true }
+    let hn = hay.len()
+    let nn = needle.len()
+    if nn > hn { return false }
+    let i: u64 = 0u64
+    while i + nn <= hn {
+        let ok = for j in 0u64..nn {
+            let a = hay.byte(i + j)
+            let b = needle.byte(j)
+            let al = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+            let bl = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+            if al != bl { break false }
+        } else {
+            true
+        }
+        if ok { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn cmp_str_ci(a: str, b: str) -> i32 {
+    let n = std.num.min(a.len(), b.len())
+    for i in 0u64..n {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        let al = if ca >= 65u8 && ca <= 90u8 { ca + 32u8 } else { ca }
+        let bl = if cb >= 65u8 && cb <= 90u8 { cb + 32u8 } else { cb }
+        if al < bl { return -1 }
+        if al > bl { return 1 }
+    }
+    if a.len() < b.len() { -1 } else if a.len() > b.len() { 1 } else { 0 }
+}
+
+/// Returns entry indices inside `current_loc` matching `search`, folders first, sorted by `sort_field`.
+pub fn visible_entries(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0u64..s.entries.len() {
+        let e = s.entries[i]
+        let in_dir = if s.fs_mode { true } else { e.parent_id == s.current_loc }
+        if in_dir && contains_ci(e.name, s.search) {
+            out.push(i)
+        }
+    }
+    // Simple insertion sort (folder-first + active SortField)
+    let n = out.len()
+    for i in 1u64..n {
+        let key_ix = out[i]
+        let j = i
+        while j > 0u64 {
+            let prev_ix = out[j - 1u64]
+            let a = s.entries[prev_ix]
+            let b = s.entries[key_ix]
+            let af: i32 = if a.kind == EntryKind.Folder { 0 } else { 1 }
+            let bf: i32 = if b.kind == EntryKind.Folder { 0 } else { 1 }
+            let swap = if af != bf {
+                af > bf
+            } else {
+                let c = match s.sort_field {
+                    SortField.Name => cmp_str_ci(a.name, b.name)
+                    SortField.Kind => cmp_str_ci(a.ext_label, b.ext_label)
+                    SortField.Size => if a.size_bytes < b.size_bytes { -1 } else if a.size_bytes > b.size_bytes { 1 } else { 0 }
+                    SortField.Modified => cmp_str_ci(a.modified, b.modified)
+                }
+                if s.sort_asc { c > 0 } else { c < 0 }
+            }
+            if !swap { break }
+            let _ = try { out.set(j, prev_ix)? } catch { std.NotFound { .. } => break }
+            j -= 1u64
+        }
+        let ok_set = true
+        try { out.set(j, key_ix)? } catch { std.NotFound { .. } => ok_set = false }
+        if !ok_set { break }
+    }
+    out
+}
+
+pub fn replace_download(mut dls: Vec<DownloadItem>, ix: u64, move item: DownloadItem) -> bool {
+    let ok = true
+    try { dls.set(ix, move item)? } catch { std.NotFound { .. } => ok = false }
+    ok
+}
+
+pub fn sort_label(f: SortField) -> str {
+    match f {
+        SortField.Name => "Name"
+        SortField.Kind => "Type"
+        SortField.Size => "Size"
+        SortField.Modified => "Modified"
+    }
+}
+
+pub fn anim_label(m: AnimIntensity) -> str {
+    match m {
+        AnimIntensity.Full => "Full"
+        AnimIntensity.Reduced => "Reduced"
+        AnimIntensity.Instant => "Instant"
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Pure-Blood 3D software rasterizer (perspective + z-buffer + Blinn-Phong)
+// Renders the gold chalice + animated crimson liquid into BGRA8 for external slot
+// -----------------------------------------------------------------------------
+
+@derive(Copy)
+struct Vec3 { x: f32, y: f32, z: f32 }
+
+fn v3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+fn v3_sub(a: Vec3, b: Vec3) -> Vec3 { Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+fn v3_dot(a: Vec3, b: Vec3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+fn v3_cross(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+fn v3_norm(a: Vec3) -> Vec3 {
+    let l = std.f32.sqrt(v3_dot(a, a))
+    if l <= 0.00001 { Vec3 { x: 0.0, y: 1.0, z: 0.0 } } else { Vec3 { x: a.x / l, y: a.y / l, z: a.z / l } }
+}
+fn rot_y_tilt_x(p: Vec3, yaw: f32, tilt: f32) -> Vec3 {
+    let cy = std.f32.cos(yaw)
+    let sy = std.f32.sin(yaw)
+    let x1 = p.x * cy + p.z * sy
+    let z1 = -p.x * sy + p.z * cy
+    let cx = std.f32.cos(tilt)
+    let sx = std.f32.sin(tilt)
+    Vec3 { x: x1, y: p.y * cx - z1 * sx, z: p.y * sx + z1 * cx }
+}
+fn project(p: Vec3, w: f32, h: f32) -> Vec3 {
+    let dz = 3.1 - p.z
+    let s = 1.85 / dz
+    Vec3 { x: (p.x * s * 0.5 + 0.5) * w, y: (0.5 - p.y * s * 0.5) * h, z: dz }
+}
+fn clamp01(v: f32) -> f32 { if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } }
+
+fn raster_tri(
+    mut px: buf<u8>,
+    mut zbuf: buf<f32>,
+    p0: Vec3, p1: Vec3, p2: Vec3,
+    base_r: f32, base_g: f32, base_b: f32,
+    spec_pow: f32, spec_str: f32, emissive_r: f32,
+) {
+    let s0 = project(p0, TEX_W.to_f32(), TEX_H.to_f32())
+    let s1 = project(p1, TEX_W.to_f32(), TEX_H.to_f32())
+    let s2 = project(p2, TEX_W.to_f32(), TEX_H.to_f32())
+    let area = (s1.x - s0.x) * (s2.y - s0.y) - (s1.y - s0.y) * (s2.x - s0.x)
+    if area >= -0.001 { return }
+
+    let n = v3_norm(v3_cross(v3_sub(p1, p0), v3_sub(p2, p0)))
+    let key_l = v3_norm(v3(0.55, 0.72, 0.65))
+    let rim_l = v3_norm(v3(-0.7, 0.25, -0.5))
+    let view_d = v3(0.0, 0.0, 1.0)
+    let half_v = v3_norm(v3(key_l.x, key_l.y, key_l.z + 1.0))
+
+    let ndl = clamp01(v3_dot(n, key_l))
+    let ndh = clamp01(v3_dot(n, half_v))
+    let ndv = clamp01(v3_dot(n, view_d))
+    let rim_nd = clamp01(v3_dot(n, rim_l))
+    let fresnel = std.f32.pow(1.0 - ndv, 3.0)
+    let spec = std.f32.pow(ndh, spec_pow) * spec_str
+
+    let bb = (clamp01(base_b * (0.20 + 0.85 * ndl) + spec * 0.55 + fresnel * 0.16 * base_b + rim_nd * 0.10) * 255.0).to_u8()
+    let bg = (clamp01(base_g * (0.20 + 0.85 * ndl) + spec * 0.90 + fresnel * 0.32 * base_g + rim_nd * 0.08) * 255.0).to_u8()
+    let br = (clamp01(base_r * (0.20 + 0.85 * ndl) + spec * 1.05 + fresnel * 0.48 * base_r + rim_nd * 0.35 + emissive_r) * 255.0).to_u8()
+
+    let min_x = std.num.max(0.0, std.f32.floor(std.num.min(s0.x, std.num.min(s1.x, s2.x)))).to_u64()
+    let max_x = std.num.min((TEX_W - 1u64).to_f32(), std.f32.ceil(std.num.max(s0.x, std.num.max(s1.x, s2.x)))).to_u64()
+    let min_y = std.num.max(0.0, std.f32.floor(std.num.min(s0.y, std.num.min(s1.y, s2.y)))).to_u64()
+    let max_y = std.num.min((TEX_H - 1u64).to_f32(), std.f32.ceil(std.num.max(s0.y, std.num.max(s1.y, s2.y)))).to_u64()
+    let inv_area = 1.0 / area
+
+    for py in min_y..=max_y {
+        let fy = py.to_f32() + 0.5
+        for pxx in min_x..=max_x {
+            let fx = pxx.to_f32() + 0.5
+            let w0 = ((s1.x - fx) * (s2.y - fy) - (s1.y - fy) * (s2.x - fx)) * inv_area
+            let w1 = ((s2.x - fx) * (s0.y - fy) - (s2.y - fy) * (s0.x - fx)) * inv_area
+            let w2 = 1.0 - w0 - w1
+            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                let z = w0 * s0.z + w1 * s1.z + w2 * s2.z
+                let zi = py * TEX_W + pxx
+                if z < zbuf.get(zi) {
+                    zbuf.set(zi, z)
+                    let off = zi * 4u64
+                    px.set(off, bb)
+                    px.set(off + 1u64, bg)
+                    px.set(off + 2u64, br)
+                    px.set(off + 3u64, 255u8)
+                }
+            }
+        }
+    }
+}
+
+fn chalice_radius(ring: u64) -> f32 {
+    match ring {
+        0u64 => 0.42
+        1u64 => 0.36
+        2u64 => 0.14
+        3u64 => 0.09
+        4u64 => 0.15
+        5u64 => 0.09
+        6u64 => 0.24
+        7u64 => 0.46
+        8u64 => 0.52
+        _ => 0.48
+    }
+}
+
+fn chalice_y(ring: u64) -> f32 {
+    match ring {
+        0u64 => -0.82
+        1u64 => -0.74
+        2u64 => -0.66
+        3u64 => -0.45
+        4u64 => -0.26
+        5u64 => -0.10
+        6u64 => 0.08
+        7u64 => 0.34
+        8u64 => 0.58
+        _ => 0.62
+    }
+}
+
+pub fn render_chalice_3d(mut px: buf<u8>, mut zbuf: buf<f32>, yaw: f32, fill: f32, t_sec: f32) {
+    let cx = TEX_W.to_f32() * 0.5
+    let cy = TEX_H.to_f32() * 0.5
+    for y in 0u64..TEX_H {
+        let dy = (y.to_f32() - cy) / cy
+        for x in 0u64..TEX_W {
+            let dx = (x.to_f32() - cx) / cx
+            let glow = clamp01(1.0 - (dx * dx + dy * dy) * 0.85)
+            let zi = y * TEX_W + x
+            zbuf.set(zi, 100.0)
+            let off = zi * 4u64
+            px.set(off, (10.0 + glow * 14.0).to_u8())
+            px.set(off + 1u64, (6.0 + glow * 8.0).to_u8())
+            px.set(off + 2u64, (14.0 + glow * 48.0).to_u8())
+            px.set(off + 3u64, 255u8)
+        }
+    }
+
+    let tilt: f32 = 0.62
+    let segs: u64 = 24u64
+    let tau: f32 = 6.2831853
+    for r in 0u64..8u64 {
+        let rad0 = chalice_radius(r)
+        let rad1 = chalice_radius(r + 1u64)
+        let y0 = chalice_y(r)
+        let y1 = chalice_y(r + 1u64)
+        for s in 0u64..segs {
+            let a0 = s.to_f32() * tau / segs.to_f32()
+            let a1 = (s + 1u64).to_f32() * tau / segs.to_f32()
+            let p00 = rot_y_tilt_x(v3(std.f32.cos(a0) * rad0, y0, std.f32.sin(a0) * rad0), yaw, tilt)
+            let p01 = rot_y_tilt_x(v3(std.f32.cos(a1) * rad0, y0, std.f32.sin(a1) * rad0), yaw, tilt)
+            let p10 = rot_y_tilt_x(v3(std.f32.cos(a0) * rad1, y1, std.f32.sin(a0) * rad1), yaw, tilt)
+            let p11 = rot_y_tilt_x(v3(std.f32.cos(a1) * rad1, y1, std.f32.sin(a1) * rad1), yaw, tilt)
+            let is_node = r == 4u64 || r == 7u64
+            let br = if is_node { 0.88 } else { 0.72 }
+            let bg = if is_node { 0.68 } else { 0.54 }
+            let bb = if is_node { 0.28 } else { 0.20 }
+            raster_tri(mut px, mut zbuf, p00, p10, p11, br, bg, bb, 28.0, 0.85, 0.0)
+            raster_tri(mut px, mut zbuf, p00, p11, p01, br, bg, bb, 28.0, 0.85, 0.0)
+        }
+    }
+
+    let liq_y = 0.16 + clamp01(fill) * 0.42
+    let liq_rad = 0.28 + clamp01(fill) * 0.22
+    let center = rot_y_tilt_x(v3(0.0, liq_y + std.f32.sin(t_sec * 4.0) * 0.015, 0.0), yaw, tilt)
+    for s in 0u64..segs {
+        let a0 = s.to_f32() * tau / segs.to_f32()
+        let a1 = (s + 1u64).to_f32() * tau / segs.to_f32()
+        let w0 = std.f32.sin(a0 * 3.0 + t_sec * 5.0) * 0.018
+        let w1 = std.f32.sin(a1 * 3.0 + t_sec * 5.0) * 0.018
+        let q0 = rot_y_tilt_x(v3(std.f32.cos(a0) * liq_rad, liq_y + w0, std.f32.sin(a0) * liq_rad), yaw, tilt)
+        let q1 = rot_y_tilt_x(v3(std.f32.cos(a1) * liq_rad, liq_y + w1, std.f32.sin(a1) * liq_rad), yaw, tilt)
+        raster_tri(mut px, mut zbuf, center, q0, q1, 0.78, 0.04, 0.08, 48.0, 0.95, 0.30)
+        raster_tri(mut px, mut zbuf, center, q1, q0, 0.78, 0.04, 0.08, 48.0, 0.95, 0.30)
+    }
+}

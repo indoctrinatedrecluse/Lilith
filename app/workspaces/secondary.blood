@@ -1,0 +1,192 @@
+/// Secondary M1 workspaces: The Hunt (downloads + live 3D chalice), The Rituals (file ops),
+/// and The Sanctum (preferences, animation intensity, D3D12 diagnostics).
+namespace lilith
+
+pub fn render_hunt(s: State, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(c_stone()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.all(14.0),
+    })
+    let row_st = v.style(ui.Style {
+        bg: .Some(c_obsidian()),
+        border_w: 1.0,
+        border: .Some(c_gold_hair()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(12.0, 10.0),
+    })
+    let title_st = v.style(ui.Style { color: .Some(c_gold()), font: ui.Font { scale: 1.25, face: ui.FACE_USER } })
+    let name_st = v.style(ui.Style { color: .Some(c_parchment()), font: ui.Font { scale: 0.92 } })
+    let sub_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font { scale: 0.80 } })
+    let anim_on = s.anim_mode == AnimIntensity.Full
+
+    v.row("hunt_root", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Left: Live 3D Chalice Relic card
+        v.col("hunt_relic", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fill, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+            v.text("hr_t", "THE RELIC CHALICE", title_st)
+            v.text("hr_s", "Backend: ${s.r3d_backend}", sub_st)
+            v.image("hr_3d", ui.Size { w: 280.0, h: 280.0 }, s.tex)
+            let pct = (s.director.chalice_fill * 100.0).to_u64()
+            let ag_pct = (s.director.chalice_agitation * 100.0).to_u64()
+            let gl_pct = (s.director.chalice_glow * 100.0).to_u64()
+            v.text("hr_m", "Fill ${pct}% • Agitation ${ag_pct}% • Glow ${gl_pct}%", sub_st)
+            v.text("hr_perf", "GPU Render: ${s.last_raster_us} us  •  Upload: ${s.last_upload_us} us", sub_st)
+            v.row("hr_acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                gothic_btn(mut v, "hr_pause", if s.downloads[0].paused { "Resume" } else { "Pause" }, s.downloads[0].paused, false, Msg.TogglePrimaryDownload)
+                gothic_btn(mut v, "hr_step", "+20%", false, false, Msg.SimDownloadStep)
+                gothic_btn(mut v, "hr_done", "Complete", false, false, Msg.SimDownloadComplete)
+                gothic_btn(mut v, "hr_reset", "Reset", false, false, Msg.ResetChalice)
+            }
+        }
+
+        // Right: Active transfers queue
+        v.col("hunt_queue", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: card_st }) { mut v =>
+            v.row("hq_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("hq_t", "THE HUNT  •  DOWNLOAD QUEUE", title_st)
+                badge_pill(mut v, "hq_b", if s.dl_handle != 0u64 { "RUST HTTP ENGINE" } else { "ENGINE UNAVAILABLE" }, false)
+            }
+            v.row("hq_start", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("hq_hint", "Paste an HTTP/HTTPS URL into the search field above", sub_st)
+                gothic_btn(mut v, "hq_download", "Hunt URL", false, false, Msg.StartRealDownload)
+                gothic_btn(mut v, "hq_cancel", "Cancel", false, false, Msg.CancelRealDownload)
+            }
+            for i in 0u64..s.downloads.len() {
+                let d = s.downloads[i]
+                let d_id = d.id
+                let d_pct = d.progress
+                let d_paused = d.paused
+                v.col("dl_${d_id}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
+                    v.row("dl_top_${d_id}", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.text("dl_n_${d_id}", d.filename, name_st)
+                        if d.done {
+                            badge_pill(mut v, "dl_ok_${d_id}", "COMPLETE", false)
+                        } else {
+                            gothic_btn(mut v, "dl_btn_${d_id}", if d.paused { "Resume" } else { "Pause" }, d.paused, false, Msg.ToggleDownloadPause { id: d_id })
+                        }
+                    }
+                    v.canvas("dl_bar_${d_id}", ui.Size { w: 520.0, h: 10.0 }) { mut c, _ =>
+                        paint_progress_bar(mut c, 520.0, 10.0, d_pct, d_paused, anim_on)
+                    }
+                    v.row("dl_meta_${d_id}", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
+                        v.text("dl_sz_${d_id}", d.size_label, sub_st)
+                        let sp = if d.paused { "Paused" } else { d.speed_label }
+                        v.text("dl_sp_${d_id}", "${sp}  •  ${d.eta_label}", sub_st)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_rituals(s: State, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(c_stone()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.all(16.0),
+    })
+    let row_st = v.style(ui.Style {
+        bg: .Some(c_obsidian()),
+        border_w: 1.0,
+        border: .Some(c_gold_hair()),
+        radius: RADIUS_SM,
+        pad: ui.Insets.xy(12.0, 10.0),
+    })
+    let title_st = v.style(ui.Style { color: .Some(c_gold()), font: ui.Font { scale: 1.25, face: ui.FACE_USER } })
+    let name_st = v.style(ui.Style { color: .Some(c_parchment()), font: ui.Font { scale: 0.90 } })
+    let sub_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font { scale: 0.80 } })
+    let anim_on = s.anim_mode == AnimIntensity.Full
+
+    v.row("rituals_root", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        // Left: Live 3D Awakening Vampire Relic card
+        v.col("rit_vampire", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fill, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+            v.text("rv_t", "THE AWAKENING", title_st)
+            v.text("rv_s", "Backend: ${s.r3d_backend}", sub_st)
+            v.image("rv_3d", ui.Size { w: 280.0, h: 280.0 }, s.tex_vampire)
+            let awk_pct = (s.director.vampire_awaken * 100.0).to_u64()
+            let lid_pct = (s.director.vampire_eyelid * 100.0).to_u64()
+            let eye_pct = (s.director.vampire_eye_glow * 100.0).to_u64()
+            v.text("rv_m", "Awaken ${awk_pct}% • Eyelid ${lid_pct}% • Eye Glow ${eye_pct}%", sub_st)
+            v.text("rv_perf", "GPU Render: ${s.last_vampire_us} us  •  Upload: ${s.last_upload_us} us", sub_st)
+            v.row("rv_acts", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                gothic_btn(mut v, "rv_slp", "Sleep", s.director.vampire_target_awaken < 0.15, false, Msg.SimVampireLevel { pct: 0u64 })
+                gothic_btn(mut v, "rv_str", "Stir", s.director.vampire_target_awaken >= 0.40 && s.director.vampire_target_awaken <= 0.65, false, Msg.SimVampireLevel { pct: 54u64 })
+                gothic_btn(mut v, "rv_awk", "Awaken", s.director.vampire_target_awaken > 0.85, false, Msg.SimVampireLevel { pct: 100u64 })
+            }
+        }
+
+        // Right: File operations queue
+        v.col("rit_queue", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: card_st }) { mut v =>
+            v.row("rit_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                v.text("rit_t", "THE RITUALS  •  FILE OPERATIONS", title_st)
+                badge_pill(mut v, "rit_b", if s.fs_mode { "V ENGINE IPC ACTIVE" } else { "SIMULATED M2 EVENTS" }, s.fs_mode)
+            }
+            v.text("rit_desc", "Normalized Copy/Move/Extract events drive breathing, eyelid parting, head lift, and crimson eye emissive through the Animation Director.", sub_st)
+            for i in 0u64..s.rituals.len() {
+                let r = s.rituals[i]
+                let r_pct = if i == 0u64 { s.director.vampire_awaken } else { r.pct }
+                v.col("rit_${r.id}", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: row_st }) { mut v =>
+                    v.row("rit_top_${r.id}", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                        v.row("rit_l_${r.id}", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                            badge_pill(mut v, "rit_v_${r.id}", r.verb, r_pct > 0.0 && r_pct < 1.0)
+                            v.text("rit_d_${r.id}", r.detail, name_st)
+                        }
+                        let live_status = if i == 0u64 {
+                            let ap = (r_pct * 100.0).to_u64()
+                            if ap == 0u64 { "Sleeping • 0%" } else if ap >= 100u64 { "Awakened • 100%" } else { "Awakening • ${ap}%" }
+                        } else {
+                            r.status
+                        }
+                        v.text("rit_s_${r.id}", live_status, sub_st)
+                    }
+                    v.canvas("rit_bar_${r.id}", ui.Size { w: 520.0, h: 8.0 }) { mut c, _ =>
+                        paint_progress_bar(mut c, 520.0, 8.0, r_pct, r_pct >= 1.0 || r_pct == 0.0, anim_on)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_sanctum(s: State, mut v: ui.View<Msg>) {
+    let card_st = v.style(ui.Style {
+        bg: .Some(c_stone()),
+        border_w: 1.0,
+        border: .Some(c_gold_dim()),
+        radius: RADIUS_MD,
+        pad: ui.Insets.all(16.0),
+    })
+    let title_st = v.style(ui.Style { color: .Some(c_gold()), font: ui.Font { scale: 1.25, face: ui.FACE_USER } })
+    let label_st = v.style(ui.Style { color: .Some(c_parchment()), font: ui.Font { scale: 0.92 } })
+    let sub_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font { scale: 0.84 } })
+
+    v.col("sanctum_root", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: card_st }) { mut v =>
+        v.text("san_t", "THE SANCTUM  •  PREFERENCES & DIAGNOSTICS", title_st)
+
+        v.col("san_anim", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.text("sa_l", "Animation Intensity & Idle GPU Budget", label_st)
+            v.text("sa_s", "Controls real-time 3D relic updates and animated filigree sweeps (active: ${anim_label(s.anim_mode)}).", sub_st)
+            v.row("sa_btns", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                gothic_btn(mut v, "sa_full", "Full", s.anim_mode == AnimIntensity.Full, false, Msg.SetAnim { mode: AnimIntensity.Full })
+                gothic_btn(mut v, "sa_red", "Reduced", s.anim_mode == AnimIntensity.Reduced, false, Msg.SetAnim { mode: AnimIntensity.Reduced })
+                gothic_btn(mut v, "sa_inst", "Instant", s.anim_mode == AnimIntensity.Instant, false, Msg.SetAnim { mode: AnimIntensity.Instant })
+            }
+        }
+
+        v.canvas("san_rule", ui.Size { w: 720.0, h: 10.0 }) { mut c, _ =>
+            paint_filigree_rule(mut c, 720.0, 10.0)
+        }
+
+        v.col("san_diag", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.text("sd_l", "Runtime Diagnostics", label_st)
+            v.text("sd_1", "• UI Host: Blood 0.0.30 (Win32 + D3D12 + DirectWrite + DirectComposition)", sub_st)
+            v.text("sd_2", "• 3D Renderer: ${s.r3d_backend} -> UI_CAP_EXTERNAL_TEX (2x 384x384 BGRA8)", sub_st)
+            v.text("sd_3", "• Chalice: ${s.last_raster_us} us  |  Vampire: ${s.last_vampire_us} us  |  Upload: ${s.last_upload_us} us  |  Frames: ${s.frames}", sub_st)
+            let fs_s = if s.fs_mode { "V 0.5.3 JSON-lines IPC (${s.current_path})" } else { "Sample VFS (offline)" }
+            v.text("sd_4", "• Filesystem Engine: $fs_s  •  Planned M4: Rust HTTP/HTTPS engine", sub_st)
+        }
+    }
+}

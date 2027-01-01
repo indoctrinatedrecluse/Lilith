@@ -1,0 +1,30 @@
+/// Narrow Blood `extern service` bridge to the Rust/wgpu offscreen 3D renderer (`lilith_r3d.dll`).
+namespace lilith
+
+pub extern service R3d {
+    fn open(width: u32, height: u32) -> u64 = "lilith_r3d_open";
+    fn close(handle: u64) = "lilith_r3d_close";
+    fn draw_chalice(
+        handle: u64,
+        yaw: f32,
+        fill: f32,
+        agitation: f32,
+        glow: f32,
+        time_s: f32,
+        @ptr mut out_bgra: [u8],
+        out_len: u64,
+    ) -> i32 = "lilith_r3d_draw_chalice";
+    fn draw_vampire(
+        handle: u64,
+        awaken: f32,
+        breath: f32,
+        eyelid: f32,
+        head_pitch: f32,
+        eye_glow: f32,
+        sway: f32,
+        time_s: f32,
+        @ptr mut out_bgra: [u8],
+        out_len: u64,
+    ) -> i32 = "lilith_r3d_draw_vampire";
+    fn get_backend(handle: u64, @ptr mut out_buf: [u8], out_cap: u64) -> u64 = "lilith_r3d_get_backend";
+}
