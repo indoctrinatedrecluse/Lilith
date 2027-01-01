@@ -13,7 +13,7 @@ Detailed checklist and milestone tracker for all M-phases (`M0`–`M5`) leading 
 | **M2 — Living Relics** | `[x]` Complete | Animation Director; real 3D chalice & vampire scenes; simulated events drive fill, turbulence, glow, and character animation. | Two convincing real-time 3D scenes respond smoothly to simulated progress. |
 | **M3 — Vault Opens** | `[x]` Complete | Minimal V filesystem domain/bridge; enumerate directories, navigate, select entries, and basic copy/move/mkdir/delete with events. | Real filesystem browsing and operations drive vampire animation. |
 | **M4 — Hunt Begins** | `[x]` Complete | Rust HTTP/HTTPS service and live Blood-facing controls/events. | Real download progress drives chalice; completed file visible in explorer. |
-| **M5 — POC Integration** | `[~]` In progress | Shared live operation ledger, async filesystem IPC, rename/cut/paste, diagnostics, and packaging are implemented. Final visual/error-state walkthrough remains. | End-to-end Lilith demonstration meeting all POC acceptance criteria. |
+| **M5 - POC Integration** | `[x]` Complete | Shared live operation ledger, async filesystem IPC, rename/cut/paste, diagnostics, packaging, lifecycle walkthrough, and idle rendering measurements. | End-to-end Lilith demonstration meeting all POC acceptance criteria. |
 
 ---
 
@@ -26,7 +26,7 @@ Detailed checklist and milestone tracker for all M-phases (`M0`–`M5`) leading 
 - [x] Vampire is a real 3D animated character; awakening is driven by simulated and real file-operation progress *(procedural stand-in ready for Blender `.glb` swap)*.
 - [x] A real local directory can be browsed through V (`lilith-fs-v.exe`).
 - [x] A real HTTP/HTTPS download can be started and its progress displayed (`M4`).
-- [ ] One unified operation center displays concurrent real download and filesystem operations (`M5`).
+- [x] One unified operation center displays concurrent real download and filesystem operations (`M5`).
 
 ---
 
@@ -129,7 +129,7 @@ Detailed log: [docs/m4-hunt-begins.md](docs/m4-hunt-begins.md)
 
 ---
 
-## [~] M5 — POC Integration (In Progress)
+## [x] M5 - POC Integration (Complete, 2027-01-01)
 
 Detailed log: [docs/m5-poc-integration.md](docs/m5-poc-integration.md)
 
@@ -142,11 +142,16 @@ Detailed log: [docs/m5-poc-integration.md](docs/m5-poc-integration.md)
 - [x] Verify app-level async rename; persistent V rename/move/delete; concurrent V copy + Rust download; package creation and packaged diagnostics.
 - [x] Confirm the idle hidden Vault app used **0.000 s CPU over 4 s** (sampled process CPU time).
 - [x] Capture a concurrent-operation showcase frame (`build/m5-full-e2e2.bmp`, **1920×1140**).
+- [x] Gate idle UI animation on real active work; seeded sample transfers and operations no longer pulse while idle.
+- [x] Add `--animation` selection and deterministic download pause/resume/cancel walkthrough controls.
+- [x] Measure visible, minimized, and occluded idle rendering for all animation modes; record CPU/GPU samples in the M5 log.
+- [x] Capture overlapping, failed, paused, cancelled, and completed operation states; verify package diagnostics after the final rendering changes.
 
-### Remaining M5 Work
-- [ ] Capture and inspect a visible **The Rituals** operation-center view while download and filesystem progress overlap; verify the error/paused/cancelled/completed UI states in the app.
-- [ ] Measure minimized and occluded rendering behavior on a visible window and record GPU/CPU values for `Reduced` and `Instant` modes.
-- [ ] Run the final POC acceptance walkthrough and mark the unified operation-center acceptance criterion after visual verification.
+### Final M5 Walkthrough
+- [x] Capture a visible **The Rituals** operation-center frame while a 256 MiB filesystem copy and HTTP download are both progressing.
+- [x] Verify running, paused, cancelled, failed, and completed operation states in the app. Resume/retry behavior is covered by M4 Rust transfer lifecycle checks.
+- [x] Measure visible, minimized, and occluded idle rendering for Full/Reduced/Instant modes and record per-process CPU/GPU samples.
+- [x] Run the final POC acceptance walkthrough; the unified operation-center criterion is checked above.
 
 ### Exit Condition
 - End-to-end Lilith demonstration passing every checkbox in **POC Acceptance Criteria** above.

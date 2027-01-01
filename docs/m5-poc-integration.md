@@ -1,48 +1,67 @@
-# M5 — POC Integration
+# M5 - POC Integration
 
-## Status: In progress
+## Status: Complete
 
-M5 adds persistent asynchronous V filesystem IPC so file operations can run while Rust
-downloads continue. The app has a shared event history, file rename/cut/paste, version
-and diagnostics commands, and a Windows packaging script. The final visible walkthrough
-and minimized/occluded measurements remain.
+M5 connects the persistent V filesystem service and Rust HTTP downloader to a shared
+operation history in The Rituals. It adds asynchronous filesystem progress, rename and
+clipboard file actions, package diagnostics, Windows packaging, lifecycle walkthrough
+controls, and idle rendering gates.
 
 ## Changes
 
 - Blood starts the V filesystem engine as a persistent child and exchanges JSON lines
-  through the Windows pipe bridge. A copy or move streams progress while the Blood frame
-  loop continues to poll downloads and redraw.
+  through the Windows pipe bridge. Copy and move progress updates without blocking the
+  Blood frame loop or the Rust download event polling.
 - `mkdir`, `delete`, `copy`, `move`, and `rename` emit normalized operation events.
-- The Rituals view keeps a bounded operation history for download and filesystem events.
-  The bottom tray reports active operation count and the latest filesystem operation.
+- The Rituals keeps a bounded history of download and filesystem events. The bottom tray
+  reports the active operation count and latest filesystem operation.
 - Vault actions use `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, and `F2`; toolbar actions expose Copy,
-  Cut, Paste, and Rename. Rename accepts a new name through the toolbar field.
-- Copy EOF on exact multiples of the 64 KiB chunk now completes successfully. Move
-  destination collisions and source-removal errors are reported.
+  Cut, Paste, and Rename.
+- Copy EOF on exact multiples of 64 KiB completes successfully. Move destination
+  collisions and source-removal errors are reported.
 - `lilith.exe --version` and `--diagnostics` report app version and engine presence.
-- `packaging/package.ps1` bundles the app, renderer, V engine, Rust download engine, and
+  `packaging/package.ps1` bundles the app, renderer, V engine, Rust download engine, and
   run instructions.
-- Chalice and vampire scenes stop redrawing when their state has settled and there is no
-  active operation or explicit simulation. `Reduced` and `Instant` do not render the
-  live 3D scenes.
+- Decorative crest and progress animation only pulse for real active work. Seeded sample
+  operations are queued/paused, so an idle screen does not keep scheduling frames.
+- `--animation full|reduced|instant` selects startup motion intensity.
+- `--download-control-after-frame pause|resume|cancel N` schedules a real Rust transfer
+  control after frame N for repeatable lifecycle walkthroughs.
 
 ## Verification
 
-- Blood check and build passed. Lint passed with the three existing boolean-parameter
-  advice notes.
+- Blood `check` and `build` passed. `lint` passed with the same three existing
+  `bool_param_flag` advice notes.
 - V production build passed.
 - Persistent V rename, move, and delete passed.
-- Blood app async rename passed and captured `build/m5-rename-final.bmp`.
-- App concurrency E2E passed: a **32 MiB** V copy with exact-multiple chunk length ran
-  concurrently with a **7,000,000-byte** Rust HTTP download. Both output hashes matched
-  their sources. Screenshot: `build/m5-full-e2e2.bmp` (**1920×1140**).
-- Package creation passed. Running the packaged app’s `--version` and `--diagnostics`
-  reported all three engines available.
-- Idle hidden Vault app CPU sample: **0.000 s over 4 s**.
+- App-level async rename passed and captured `build/m5-rename-final.bmp`.
+- Concurrency E2E passed: a 32 MiB V copy with exact-multiple chunk length ran alongside
+  a 7,000,000-byte Rust HTTP download. Both output hashes matched. Screenshot:
+  `build/m5-full-e2e2.bmp` (1920x1140).
+- Visible Rituals overlap capture: the 256 MiB copy had written 106,364,928 bytes and the
+  concurrent HTTP `.part` file had 1,769,472 bytes when `build/m5-visible/rituals-live.bmp`
+  was captured (1920x1140).
+- App lifecycle captures used the Rust download service: HTTP 404 failed state at
+  `build/m5-states/failed.bmp`; scheduled pause at frame 100 at
+  `build/m5-states/pause.bmp`; scheduled cancel at frame 100 at
+  `build/m5-states/cancel.bmp`. Completed state is visible in the concurrency E2E. M4
+  transfer checks cover resume/retry and integrity recovery.
+- Four one-second GPU Engine samples per state reported 0.000% 3D utilization for all
+  visible, minimized, and occluded samples. Process CPU time during the roughly three-
+  second sample windows was:
 
-## Remaining before closing M5
+  | Motion mode | Visible CPU seconds | Minimized CPU seconds | Occluded CPU seconds |
+  |---|---:|---:|---:|
+  | Full | 0.078 | 0.000 | 0.000 |
+  | Reduced | 0.031 | 0.031 | - |
+  | Instant | 0.000 | 0.031 | - |
 
-- Visually inspect a live The Rituals operation-center frame with concurrent progress.
-- Measure minimized and occluded behavior and record CPU/GPU samples for reduced motion.
-- Walk through and visually verify all POC acceptance criteria, including error and
-  recovery states.
+  The minimized window state was confirmed with `IsIconic`; the occluded sample used a
+  maximized Notepad window in front of Lilith. GPU readings were 0.000% in every sample.
+- Packaging passed after the final rendering changes; the packaged app reports version
+  0.1.0 and all three engines available through `--diagnostics`.
+
+## Exit Condition
+
+The end-to-end Lilith POC passes each checkbox in the POC Acceptance Criteria in
+`ROADMAP.md`.

@@ -401,6 +401,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
     let save_bmp_final: str = ""
     let init_ws = Workspace.Vault
     let init_view = ViewMode.Grid
+    let init_anim = AnimIntensity.Full
     let init_sel: u64 = 0u64
     let init_awaken: i64 = -1
     let init_fill: i64 = -1
@@ -408,6 +409,8 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
     let init_path: str = "D:\\Projects\\Lilith"
     let init_download_url: str = ""
     let init_download_dir: str = ""
+    let init_dl_control: str = ""
+    let init_dl_control_frame: u64 = 0u64
     let auto_open_download = false
     let exit_on_download = false
     let init_fs_cmd: str = ""
@@ -439,6 +442,12 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
             let vm = args[i + 1u64]
             if vm == "details" { init_view = ViewMode.Details } else { init_view = ViewMode.Grid }
             i += 2u64
+        } else if a == "--animation" && i + 1u64 < args.len() {
+            let am = args[i + 1u64]
+            if am == "reduced" { init_anim = AnimIntensity.Reduced }
+            else if am == "instant" { init_anim = AnimIntensity.Instant }
+            else { init_anim = AnimIntensity.Full }
+            i += 2u64
         } else if a == "--select" && i + 1u64 < args.len() {
             init_sel = std.num.parse_u64(args[i + 1u64]) ?? 0u64
             i += 2u64
@@ -460,6 +469,13 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
         } else if a == "--download-dir" && i + 1u64 < args.len() {
             init_download_dir = args[i + 1u64]
             i += 2u64
+        } else if a == "--download-control-after-frame" && i + 2u64 < args.len() {
+            let control = args[i + 1u64]
+            if control == "pause" || control == "resume" || control == "cancel" {
+                init_dl_control = "download_${control}"
+                init_dl_control_frame = std.num.parse_u64(args[i + 2u64]) ?? 1u64
+            }
+            i += 3u64
         } else if a == "--open-download" {
             auto_open_download = true
             i += 1u64
@@ -519,6 +535,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
     state.r3d_active = r3d_h != 0u64
     state.workspace = init_ws
     state.view_mode = init_view
+    state.anim_mode = init_anim
     state.user_home = std.sys.Env.var("USERPROFILE") ?? ""
     state.dl_destination_dir = join_win_path(state.user_home, "Downloads")
     if init_download_dir.len() > 0u64 { state.dl_destination_dir = init_download_dir.clone() }
@@ -639,6 +656,11 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
         }
         process_pending_dl(mut state)
         poll_download_events(mut state)
+        if init_dl_control.len() > 0u64 && init_dl_control_frame > 0u64 && state.frames >= init_dl_control_frame && state.dl_active_operation > 0u64 && state.pending_dl_cmd.len() == 0u64 {
+            state.pending_dl_cmd = init_dl_control.clone()
+            state.pending_dl_operation = state.dl_active_operation
+            init_dl_control_frame = 0u64
+        }
         if state.dl_exit_on_complete && state.downloads[0].done {
             state.dl_exit_on_complete = false
             max_frames = state.frames + 1u64

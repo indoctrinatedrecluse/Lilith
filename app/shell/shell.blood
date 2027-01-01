@@ -504,7 +504,7 @@ fn draw_top_chrome(s: State, mut v: ui.View<Msg>) {
         color: .Some(c_muted()),
         font: ui.Font { scale: 0.78 },
     })
-    let anim_on = s.anim_mode == AnimIntensity.Full
+    let anim_on = s.anim_mode == AnimIntensity.Full && (s.dl_active_operation > 0u64 || s.fs_waiting_response || s.sim_download_active)
     let ws_name = match s.workspace {
         Workspace.Vault => "THE CRIMSON VAULT"
         Workspace.Hunt => "THE HUNT"
@@ -738,7 +738,7 @@ fn draw_bottom_tray(s: State, mut v: ui.View<Msg>) {
     })
     let name_st = v.style(ui.Style { color: .Some(c_parchment()), font: ui.Font { scale: 0.88 } })
     let sub_st = v.style(ui.Style { color: .Some(c_muted()), font: ui.Font { scale: 0.78 } })
-    let anim_on = s.anim_mode == AnimIntensity.Full
+    let anim_on = s.anim_mode == AnimIntensity.Full && (s.dl_active_operation > 0u64 || s.fs_waiting_response || s.sim_download_active)
     let primary = s.downloads[0]
     let pct = (primary.progress * 100.0).to_u64()
     let p_val = primary.progress
@@ -754,7 +754,7 @@ fn draw_bottom_tray(s: State, mut v: ui.View<Msg>) {
         }
         v.col("tray_prog", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
             v.canvas("tr_bar", ui.Size { w: 460.0, h: 10.0 }) { mut c, _ =>
-                paint_progress_bar(mut c, 460.0, 10.0, p_val, p_paused, anim_on)
+                paint_progress_bar(mut c, 460.0, 10.0, p_val, p_paused, anim_on && s.dl_active_operation == primary.id && !primary.done)
             }
             v.row("tr_stats", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
                 let sp = if primary.paused { "0.0 MB/s" } else { primary.speed_label }

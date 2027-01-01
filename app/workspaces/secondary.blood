@@ -76,7 +76,7 @@ pub fn render_hunt(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                     v.canvas("dl_bar_${d_id}", ui.Size { w: 520.0, h: 10.0 }) { mut c, _ =>
-                        paint_progress_bar(mut c, 520.0, 10.0, d_pct, d_paused, anim_on)
+                        paint_progress_bar(mut c, 520.0, 10.0, d_pct, d_paused, anim_on && s.dl_active_operation == d_id && !d.done)
                     }
                     v.row("dl_meta_${d_id}", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween }) { mut v =>
                         v.text("dl_sz_${d_id}", d.size_label, sub_st)
@@ -146,7 +146,7 @@ pub fn render_rituals(s: State, mut v: ui.View<Msg>) {
                         v.text("rit_s_${r.id}", r.status, sub_st)
                     }
                     v.canvas("rit_bar_${r.id}", ui.Size { w: 520.0, h: 8.0 }) { mut c, _ =>
-                        paint_progress_bar(mut c, 520.0, 8.0, r_pct, r_pct >= 1.0 || r_pct == 0.0, anim_on)
+                        paint_progress_bar(mut c, 520.0, 8.0, r_pct, r_pct >= 1.0 || r_pct == 0.0, anim_on && r.status == "running")
                     }
                 }
             }

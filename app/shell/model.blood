@@ -342,13 +342,13 @@ pub fn initial_state(tex: ui.ImageId, tex_vampire: ui.ImageId) -> State {
     ]
 
     let dls: Vec<DownloadItem> = [
-        DownloadItem { id: 1u64, filename: "The Crimson Archive.iso", progress: 0.674, speed_label: "18.4 MB/s", size_label: "2.1 GB / 3.1 GB", eta_label: "ETA 00:00:53", paused: false, done: false },
-        DownloadItem { id: 2u64, filename: "Cathedral_Stone_4K_PBR.zip", progress: 0.312, speed_label: "6.2 MB/s", size_label: "390 MB / 1.25 GB", eta_label: "ETA 00:02:18", paused: false, done: false },
+        DownloadItem { id: 1u64, filename: "The Crimson Archive.iso", progress: 0.674, speed_label: "18.4 MB/s", size_label: "2.1 GB / 3.1 GB", eta_label: "Paused", paused: true, done: false },
+        DownloadItem { id: 2u64, filename: "Cathedral_Stone_4K_PBR.zip", progress: 0.312, speed_label: "6.2 MB/s", size_label: "390 MB / 1.25 GB", eta_label: "Paused", paused: true, done: false },
         DownloadItem { id: 3u64, filename: "Vampire_Rig_Blockout.glb", progress: 1.0, speed_label: "Complete", size_label: "24.8 MB / 24.8 MB", eta_label: "Verified", paused: false, done: true },
     ]
 
     let rits: Vec<RitualItem> = [
-        RitualItem { id: 1u64, verb: "COPY", detail: "Textures/Marble_4K  ->  D:\\Artworks\\Gothic\\Textures", status: "Running • Awakening 54%", pct: 0.54 },
+        RitualItem { id: 1u64, verb: "COPY", detail: "Textures/Marble_4K  ->  D:\\Artworks\\Gothic\\Textures", status: "Queued", pct: 0.0 },
         RitualItem { id: 2u64, verb: "EXTRACT", detail: "PolyHaven_HDRI_Pack.zip  ->  Environments\\Sky", status: "Queued", pct: 0.0 },
         RitualItem { id: 3u64, verb: "VERIFY", detail: "Blood_0.0.30_Win64.zip  (SHA-256)", status: "Completed", pct: 1.0 },
     ]
