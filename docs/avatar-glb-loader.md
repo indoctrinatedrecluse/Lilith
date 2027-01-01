@@ -94,6 +94,13 @@ A separate Facemorphs `.blend` can be exported to GLB as glTF morph targets (sha
 and/or facial animation clips; the loader will need a morph-weight path before those
 targets drive the face.
 
+## Progression capture
+
+`tools/capture-rituals-gif.ps1` drives the live Rituals portrait through a
+Sleep → Awaken → Sleep cycle and writes a looping GIF to
+`docs/rituals-avatar-progression.gif` (generated output is gitignored). It requires the
+built app in `build/` and Python with Pillow.
+
 ## Asset distribution
 
 The GLB files and recovered textures are private artwork and are **not committed**

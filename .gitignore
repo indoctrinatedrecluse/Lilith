@@ -60,3 +60,6 @@ Lilith_Project_Blueprint_and_POC_Roadmap.docx
 # Private avatar artwork (user-supplied; see docs/avatar-glb-loader.md)
 /assets/*.glb
 /assets/textures/
+
+# Generated capture output (script: tools/capture-rituals-gif.ps1)
+/docs/rituals-avatar-progression.gif
