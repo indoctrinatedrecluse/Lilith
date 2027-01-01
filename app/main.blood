@@ -201,6 +201,16 @@ fn process_pending_fs(mut s: State) -> bool needs { std.sys.Process } {
     false
 }
 
+fn download_filename(url: str) -> str {
+    let no_frag = url.split("#")
+    let no_query = no_frag[0].split("?")
+    let parts = no_query[0].split("/")
+    let leaf = parts[parts.len() - 1u64]
+    if leaf.len() == 0u64 { return "download.bin" }
+    let safe = leaf.replace("\\", "_").replace(":", "_").replace("*", "_").replace("?", "_").replace("\"", "_").replace("<", "_").replace(">", "_").replace("|", "_")
+    safe
+}
+
 fn process_pending_dl(mut s: State) needs { Dl } {
     if s.dl_handle == 0u64 || s.pending_dl_cmd.len() == 0u64 { return }
     let cmd = s.pending_dl_cmd.clone()
@@ -208,8 +218,8 @@ fn process_pending_dl(mut s: State) needs { Dl } {
     if cmd == "download_start" {
         let op = s.dl_next_operation
         s.dl_next_operation += 1u64
-        let dir = if s.user_home.len() > 0u64 { join_win_path(s.user_home, "Downloads") } else { "downloads" }
-        let path = join_win_path(dir, "Lilith-${op}.download")
+        let dir = if s.dl_destination_dir.len() > 0u64 { s.dl_destination_dir.clone() } else if s.user_home.len() > 0u64 { join_win_path(s.user_home, "Downloads") } else { "downloads" }
+        let path = if s.dl_destination.len() > 0u64 { s.dl_destination.clone() } else { join_win_path(dir, "Lilith-${op}-${download_filename(s.dl_url)}") }
         if dl_send_start(s.dl_handle, op, s.dl_url, path) {
             s.dl_active_operation = op
             s.dl_destination = path.clone()
@@ -223,6 +233,7 @@ fn process_pending_dl(mut s: State) needs { Dl } {
             d.size_label = "Waiting for server"
             d.eta_label = "Estimating"
             let _ = replace_download(mut s.downloads, 0u64, move d)
+            s.dl_can_retry = false
             s.status_msg = "Rust download accepted: ${path}"
         } else { s.status_msg = "Could not send download request to Rust engine" }
     } else {
@@ -276,9 +287,15 @@ fn poll_download_events(mut s: State) needs { Dl, std.sys.Process } {
                 s.status_msg = "Download ${phase_s}: ${format_bytes(done)}"
                 if phase_s == "completed" || phase_s == "failed" || phase_s == "cancelled" {
                     s.dl_active_operation = 0u64
+                    s.dl_can_retry = phase_s == "failed" || phase_s == "cancelled"
                 }
                 if phase_s == "completed" && s.fs_mode && s.current_path == join_win_path(s.user_home, "Downloads") {
                     load_real_dir(mut s, s.current_path.clone(), false)
+                }
+                if phase_s == "completed" && s.dl_auto_open_vault && s.fs_mode {
+                    s.workspace = Workspace.Vault
+                    load_real_dir(mut s, s.dl_destination_dir, false)
+                    s.dl_auto_open_vault = false
                 }
             } else if ty == "error" {
                 let msg = c.str_or("message", "download engine error")?
@@ -298,6 +315,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
     let args = std.os.args()
     let max_frames: u64 = 0u64
     let save_bmp: str = ""
+    let save_bmp_final: str = ""
     let init_ws = Workspace.Vault
     let init_view = ViewMode.Grid
     let init_sel: u64 = 0u64
@@ -305,6 +323,10 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
     let init_fill: i64 = -1
     let init_glow: i64 = -1
     let init_path: str = "D:\\Projects\\Lilith"
+    let init_download_url: str = ""
+    let init_download_dir: str = ""
+    let auto_open_download = false
+    let exit_on_download = false
     let force_sample = false
 
     let i: u64 = 0u64
@@ -315,6 +337,9 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
             i += 2u64
         } else if a == "--bmp" && i + 1u64 < args.len() {
             save_bmp = args[i + 1u64]
+            i += 2u64
+        } else if a == "--bmp-final" && i + 1u64 < args.len() {
+            save_bmp_final = args[i + 1u64]
             i += 2u64
         } else if a == "--workspace" && i + 1u64 < args.len() {
             let ws = args[i + 1u64]
@@ -342,6 +367,18 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         } else if a == "--fill" && i + 1u64 < args.len() {
             init_fill = std.num.parse_i64(args[i + 1u64]) ?? -1
             i += 2u64
+        } else if a == "--download-url" && i + 1u64 < args.len() {
+            init_download_url = args[i + 1u64]
+            i += 2u64
+        } else if a == "--download-dir" && i + 1u64 < args.len() {
+            init_download_dir = args[i + 1u64]
+            i += 2u64
+        } else if a == "--open-download" {
+            auto_open_download = true
+            i += 1u64
+        } else if a == "--exit-on-download" {
+            exit_on_download = true
+            i += 1u64
         } else if a == "--glow" && i + 1u64 < args.len() {
             init_glow = std.num.parse_i64(args[i + 1u64]) ?? -1
             i += 2u64
@@ -381,6 +418,10 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
     state.workspace = init_ws
     state.view_mode = init_view
     state.user_home = std.sys.Env.var("USERPROFILE") ?? ""
+    state.dl_destination_dir = join_win_path(state.user_home, "Downloads")
+    if init_download_dir.len() > 0u64 { state.dl_destination_dir = init_download_dir.clone() }
+    state.dl_auto_open_vault = auto_open_download
+    state.dl_exit_on_complete = exit_on_download
 
     // Activate V filesystem engine unless --sample or engine binary missing
     let fs_exe = if force_sample { "" } else { find_fs_engine() }
@@ -402,6 +443,11 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         if state.dl_handle != 0u64 { log("Lilith M4 Rust HTTP engine active\n") }
     }
     defer Dl.close(state.dl_handle)
+    if init_download_url.len() > 0u64 {
+        state.search = init_download_url.clone()
+        state.dl_url = init_download_url.clone()
+        state.pending_dl_cmd = "download_start"
+    }
     if init_sel > 0u64 { state.selected_id = init_sel }
 
     if init_awaken >= 0 {
@@ -478,6 +524,10 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         }
         process_pending_dl(mut state)
         poll_download_events(mut state)
+        if state.dl_exit_on_complete && state.downloads[0].done {
+            state.dl_exit_on_complete = false
+            max_frames = state.frames + 1u64
+        }
 
         let now_ns = std.perf.now_ns()
         let dt_s = ((now_ns - prev_ns).to_f32()) / 1000000000.0
@@ -487,7 +537,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
         let rit_running = state.director.vampire_target_awaken > 0.15 && state.director.vampire_target_awaken < 0.99
         director_step(mut state.director, dt_s, dl_running, rit_running)
 
-        if dl_running && state.anim_mode == AnimIntensity.Full {
+        if dl_running && state.dl_active_operation == 0u64 && state.anim_mode == AnimIntensity.Full {
             state.chalice_progress += dt_s * 0.045
             if state.chalice_progress >= 1.0 {
                 state.chalice_progress = 1.0
@@ -550,7 +600,24 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, std.sys.Env, std.sys.Fs, st
             let _ = sh.present(mut w, kind, w.wants_frame())
         }
     }
-    log("Lilith M3 exited cleanly (${state.frames} frames)\n")
+    if save_bmp_final.len() > 0u64 {
+        let sz = sh.pixel_size()
+        if !sz.is_empty() {
+            let total = sz.byte_len()
+            let bgra: buf<u8> = std.buf.filled<u8>(total, 0u8)
+            let got = {
+                let dst: [u8] = std.buf.slice_u8_mut(mut bgra, 0u64, total)
+                sh.read_pixels(mut dst)
+            }
+            if got == total {
+                try {
+                    write_bmp_bgra(save_bmp_final, bgra, sz.w.to_u64(), sz.h.to_u64())?
+                    log("saved final ${sz.w}x${sz.h} frame to $save_bmp_final\n")
+                } catch { std.sys.IoError { .. } => log_err("FAILED: could not save $save_bmp_final") }
+            }
+        }
+    }
+    log("Lilith M4 exited cleanly (${state.frames} frames)\n")
     sh.close()
     0u8
 }

@@ -255,6 +255,7 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             else if s.search.len() == 0u64 { s.status_msg = "Enter an HTTP or HTTPS URL in the navigation search field" }
             else {
                 s.pending_dl_cmd = "download_start"
+                if s.dl_url != s.search { s.dl_destination = "" }
                 s.dl_url = s.search.clone()
                 s.status_msg = "Starting HTTP transfer..."
             }
@@ -264,6 +265,25 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
                 s.pending_dl_cmd = "download_cancel"
                 s.pending_dl_operation = s.dl_active_operation
             }
+        }
+        Msg.RetryRealDownload => {
+            if s.dl_handle != 0u64 && s.dl_url.len() > 0u64 {
+                s.pending_dl_cmd = "download_start"
+                s.status_msg = "Retrying and resuming partial download..."
+            }
+        }
+        Msg.OpenDownloadInVault => {
+            if s.fs_mode && s.dl_destination_dir.len() > 0u64 {
+                s.workspace = Workspace.Vault
+                s.pending_fs_cmd = "list"
+                s.pending_fs_arg = s.dl_destination_dir.clone()
+                s.pending_fs_arg2 = "hist"
+                s.status_msg = "Opening completed download in The Vault"
+            } else { s.status_msg = "Vault filesystem engine is unavailable" }
+        }
+        Msg.SetDownloadDir { path } => {
+            s.dl_destination_dir = move path
+            if s.dl_active_operation == 0u64 { s.dl_destination = "" }
         }
         Msg.ClearClipboardNotice => s.status_msg = "Ready"
         Msg.NewFolderStub => {

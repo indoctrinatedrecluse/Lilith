@@ -12,7 +12,7 @@ Detailed checklist and milestone tracker for all M-phases (`M0`–`M5`) leading 
 | **M1 — Cathedral Shell** | `[x]` Complete | Single-pane spatial shell: navigation rail, breadcrumbs, toolbar, content surface, preview/inspector, operation tray, theme tokens, and components. | Visually coherent explorer shell using sample data. |
 | **M2 — Living Relics** | `[x]` Complete | Animation Director; real 3D chalice & vampire scenes; simulated events drive fill, turbulence, glow, and character animation. | Two convincing real-time 3D scenes respond smoothly to simulated progress. |
 | **M3 — Vault Opens** | `[x]` Complete | Minimal V filesystem domain/bridge; enumerate directories, navigate, select entries, and basic copy/move/mkdir/delete with events. | Real filesystem browsing and operations drive vampire animation. |
-| **M4 — Hunt Begins** | `[~]` In progress | Rust HTTP/HTTPS service and Blood-facing controls/events implemented; final interaction verification remains. | Real download progress drives chalice; completed file visible in explorer. |
+| **M4 — Hunt Begins** | `[x]` Complete | Rust HTTP/HTTPS service and live Blood-facing controls/events. | Real download progress drives chalice; completed file visible in explorer. |
 | **M5 — POC Integration** | `[ ]` Planned | Unify operation presentation; polish transitions and error/empty/paused/completed states; package Windows build. | End-to-end Lilith demonstration meeting all POC acceptance criteria. |
 
 ---
@@ -22,10 +22,10 @@ Detailed checklist and milestone tracker for all M-phases (`M0`–`M5`) leading 
 - [x] Windows desktop build launches into a recognizably Lilith-branded gothic interface.
 - [x] Explorer has one main location view, breadcrumb path, left navigation, and a conventional toolbar.
 - [x] Users can navigate folders, select/open items, and switch between grid and details/list views.
-- [x] Chalice is a real 3D object; liquid visibly responds to simulated progress *(real download feed completes in M4)*.
+- [x] Chalice is a real 3D object; liquid visibly responds to simulated and real download progress.
 - [x] Vampire is a real 3D animated character; awakening is driven by simulated and real file-operation progress *(procedural stand-in ready for Blender `.glb` swap)*.
 - [x] A real local directory can be browsed through V (`lilith-fs-v.exe`).
-- [ ] A real HTTP/HTTPS download can be started and its progress displayed (`M4`).
+- [x] A real HTTP/HTTPS download can be started and its progress displayed (`M4`).
 - [ ] One unified operation center displays concurrent real download and filesystem operations (`M5`).
 
 ---
@@ -106,7 +106,7 @@ Detailed log: [docs/m3-vault-opens.md](docs/m3-vault-opens.md)
 
 ---
 
-## [~] M4 — Hunt Begins (In Progress)
+## [x] M4 — Hunt Begins (Complete)
 
 Detailed log: [docs/m4-hunt-begins.md](docs/m4-hunt-begins.md)
 
@@ -119,11 +119,10 @@ Detailed log: [docs/m4-hunt-begins.md](docs/m4-hunt-begins.md)
 - [x] Verify a local HTTP transfer of **1,550,000 bytes** with exact SHA-256: `17c35524b6d670e32db29a866a40e7241ddabfb664ada1bf8ff20f9485c29970`.
 - [x] Verify slow-server resume/pause/resume (**4,518,000 bytes**, exact SHA-256) and cancel with `.part` retention.
 - [x] Verify one-shot CLI transfer and app startup with persistent service connected.
+- [x] Add editable destination folder, URL-derived filenames, Retry, and Open in Vault actions.
+- [x] Run the complete app transfer path against a local HTTP server: **720,000 bytes**, exact SHA-256 `332acf97e8d234ec138bd08774bf0d3179534b511abb549aa1239b56c94d1378`; automatically opened the download folder in Vault.
+- [x] Capture a final **1920×1140** frame (`build/m4-ui-final.bmp`).
 - [x] Run `cargo build --release --offline`, `blood check`, `blood lint`, build `build/lilith.exe`, and launch the Hunt workspace with the Rust service connected.
-
-### Remaining M4 Gaps
-- [ ] Add a destination picker and a user-facing retry/open-in-Vault action. Current transfers use a generated `.download` filename under Downloads; the Vault refreshes automatically when it is already showing Downloads.
-- [ ] Capture a final M4 screenshot after a real transfer is started from the Hunt UI and verify the completed entry in Vault.
 
 ### Exit Condition
 - Real HTTP/HTTPS download progress drives **The Relic Chalice** live; completed file is visible and selectable inside **The Vault**.
@@ -135,7 +134,6 @@ Detailed log: [docs/m4-hunt-begins.md](docs/m4-hunt-begins.md)
 ### Planned Work
 - [ ] Unify concurrent download (`M4`) and filesystem (`M3`) operations into one cohesive operation center across the bottom tray, **The Hunt**, and **The Rituals** (showing concurrent live progress, speed/status, pause/cancel, and history).
 - [ ] Polish transitions and all edge states: error banners/recovery, empty folders, no-search-match states, paused transfers, cancelled/failed ops, and completion flourishes.
-- [ ] Add in-app **Open Folder / Reveal File** handoff from completed downloads in **The Hunt** straight into **The Vault**.
 - [ ] Implement real **Rename (`F2`)** and **Cut/Paste (`Ctrl+X`/`Ctrl+V`)** actions through the V filesystem engine.
 - [ ] Verify idle/minimized/occluded GPU throttling and `The Sanctum` `Reduced`/`Instant` modes keep CPU/GPU usage near zero when inactive.
 - [ ] Add `--version` / diagnostics summary and clean Windows packaging script (`packaging/`): bundles `lilith.exe`, `lilith_r3d.dll`, `lilith-fs-v.exe`, `lilith-dl-rs.exe`, and run instructions.

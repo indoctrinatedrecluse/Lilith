@@ -52,6 +52,10 @@ pub fn render_hunt(s: State, mut v: ui.View<Msg>) {
                 gothic_btn(mut v, "hq_download", "Hunt URL", false, false, Msg.StartRealDownload)
                 gothic_btn(mut v, "hq_cancel", "Cancel", false, false, Msg.CancelRealDownload)
             }
+            let dest_st = v.style(ui.Style { bg: .Some(c_obsidian()), border_w: 1.0, border: .Some(c_gold_dim()), radius: RADIUS_SM, color: .Some(c_parchment()), pad: ui.Insets.xy(8.0, 4.0), font: ui.Font { scale: 0.84 } })
+            v.field("dl_destination", "Save folder", s.dl_destination_dir, ui.FieldSpec { w: ui.Sizing.Fill, h: ui.Sizing.Fixed { pt: 28.0 }, style: dest_st }) { move path =>
+                Msg.SetDownloadDir { path: move path }
+            }
             for i in 0u64..s.downloads.len() {
                 let d = s.downloads[i]
                 let d_id = d.id
@@ -62,6 +66,11 @@ pub fn render_hunt(s: State, mut v: ui.View<Msg>) {
                         v.text("dl_n_${d_id}", d.filename, name_st)
                         if d.done {
                             badge_pill(mut v, "dl_ok_${d_id}", "COMPLETE", false)
+                            if i == 0u64 && s.dl_destination.len() > 0u64 {
+                                gothic_btn(mut v, "dl_open_${d_id}", "Open in Vault", false, false, Msg.OpenDownloadInVault)
+                            }
+                        } else if i == 0u64 && s.dl_can_retry {
+                            gothic_btn(mut v, "dl_retry_${d_id}", "Retry", false, false, Msg.RetryRealDownload)
                         } else {
                             gothic_btn(mut v, "dl_btn_${d_id}", if d.paused { "Resume" } else { "Pause" }, d.paused, false, Msg.ToggleDownloadPause { id: d_id })
                         }

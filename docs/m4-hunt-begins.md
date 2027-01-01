@@ -1,11 +1,10 @@
 # M4 — Hunt Begins
 
-## Current status: Core implementation complete; final interaction verification remains
+## Status: Complete
 
 The Rust transfer service and Blood integration compile and start together. Local HTTP
-transfers, pause/resume, cancel, resumable integrity, and one-shot mode were verified
-against a test server. The remaining gap is a complete transfer started from the Hunt UI
-and visibly confirmed in Vault, plus destination selection.
+transfers, pause/resume, cancel, resumable integrity, one-shot mode, and the complete
+Hunt-to-Vault path were verified against a local test server.
 
 ## Components
 
@@ -20,9 +19,9 @@ and visibly confirmed in Vault, plus destination selection.
 - `app/shell/dl_ipc.blood`: JSON request construction and the narrow C service binding.
 - `app/main.blood`: owns pending download commands and polls engine events, forwarding
   normalized progress to `director_apply_event`.
-- `The Hunt`: uses the existing navigation text field for a URL, saves under the user's
-  Downloads directory with a generated `.download` name, and exposes start,
-  pause/resume, and cancel controls.
+- `The Hunt`: uses the existing navigation text field for a URL and an editable folder
+  field for the destination. It derives a filename from the URL, supports start,
+  pause/resume, cancel, retry, and Open in Vault.
 
 ## Verification
 
@@ -34,15 +33,15 @@ and visibly confirmed in Vault, plus destination selection.
   `681ace2d9f728b33c28fb80e26290af6575c4a1ac44479fee486dc5273397fbe`.
 - Slow local HTTP cancel E2E: emitted `cancelled` and retained its `.part` file.
 - One-shot local HTTP E2E: **26,000 bytes**, exact file comparison.
+- Full app E2E: Hunt transfer wrote **720,000 bytes** with exact SHA-256
+  `332acf97e8d234ec138bd08774bf0d3179534b511abb549aa1239b56c94d1378`, opened the
+  destination folder in Vault, exited cleanly, and captured `build/m4-ui-final.bmp`
+  (**1920×1140**).
 - `blood check`: passed.
 - `blood lint`: passed with the same three pre-existing `bool_param_flag` advice notes.
 - `blood build -o build/lilith.exe`: passed.
 - Short Hunt workspace launch: Rust engine connected, frame saved at 1920×1140, clean
   exit.
 
-## Known gaps before closing M4
-
-- Add a destination picker and a useful output filename derived from the URL or response.
-- Verify the completed file appears in Vault and capture a final M4 screenshot.
-- The M3 V copy path still batches its event output in the Blood one-shot client; M4's
-  persistent event pipe is live.
+The M3 V copy path still batches its event output in the Blood one-shot client; M4's
+persistent event pipe is live.

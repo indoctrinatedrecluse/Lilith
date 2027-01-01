@@ -114,6 +114,9 @@ pub enum Msg {
     TogglePrimaryDownload
     StartRealDownload
     CancelRealDownload
+    RetryRealDownload
+    OpenDownloadInVault
+    SetDownloadDir { path: str }
     ClearClipboardNotice
     NewFolderStub
     CopySelected
@@ -138,7 +141,11 @@ pub struct State {
     pub dl_next_operation: u64 = 9000u64
     pub dl_url: str = ""
     pub dl_destination: str = ""
+    pub dl_destination_dir: str = ""
     pub dl_active_operation: u64 = 0u64
+    pub dl_can_retry: bool = false
+    pub dl_auto_open_vault: bool = false
+    pub dl_exit_on_complete: bool = false
     pub pending_dl_cmd: str = ""
     pub pending_dl_operation: u64 = 0u64
     pub current_path: str = ""
