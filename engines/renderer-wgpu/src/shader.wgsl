@@ -11,6 +11,18 @@ struct FrameUniforms {
 @group(0) @binding(0)
 var<uniform> u: FrameUniforms;
 
+struct BoneUniforms {
+    matrices: array<mat4x4<f32>, 1024>,
+};
+
+@group(0) @binding(1)
+var<uniform> bones: BoneUniforms;
+
+@group(1) @binding(0)
+var base_color_texture: texture_2d<f32>;
+@group(1) @binding(1)
+var base_color_sampler: sampler;
+
 struct BgOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -81,6 +93,9 @@ struct VsIn {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) mat_id: f32,
+    @location(4) joints: vec4<u32>,
+    @location(5) weights: vec4<f32>,
+    @location(6) color: vec4<f32>,
 };
 
 struct VsOut {
@@ -89,16 +104,32 @@ struct VsOut {
     @location(1) world_n: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) mat_id: f32,
+    @location(4) color: vec4<f32>,
 };
 
 @vertex
 fn mesh_vs(inp: VsIn) -> VsOut {
     var out: VsOut;
-    out.clip_pos = u.view_proj * vec4<f32>(inp.pos, 1.0);
-    out.world_pos = inp.pos;
-    out.world_n = normalize(inp.normal);
+    var world = vec4<f32>(inp.pos, 1.0);
+    var normal = inp.normal;
+    let weight_total = dot(inp.weights, vec4<f32>(1.0));
+    if weight_total > 0.0001 {
+        var skin = mat4x4<f32>(
+            vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)
+        );
+        skin += bones.matrices[inp.joints.x] * inp.weights.x;
+        skin += bones.matrices[inp.joints.y] * inp.weights.y;
+        skin += bones.matrices[inp.joints.z] * inp.weights.z;
+        skin += bones.matrices[inp.joints.w] * inp.weights.w;
+        world = skin * world;
+        normal = (skin * vec4<f32>(normal, 0.0)).xyz;
+    }
+    out.clip_pos = u.view_proj * world;
+    out.world_pos = world.xyz;
+    out.world_n = normalize(normal);
     out.uv = inp.uv;
     out.mat_id = inp.mat_id;
+    out.color = inp.color;
     return out;
 }
 
@@ -128,7 +159,31 @@ fn mesh_fs(inp: VsOut) -> @location(0) vec4<f32> {
     var emissive = vec3<f32>(0.0);
     var metallic = 0.0;
 
-    if (mat < 0.5) {
+    if (mat >= 9.5) {
+        // 10: eyes — emissive mask packed in alpha + iris mask, ignites crimson with awakening
+        let tex = textureSample(base_color_texture, base_color_sampler, inp.uv);
+        albedo = tex.rgb * inp.color.rgb;
+        let luma = dot(tex.rgb, vec3<f32>(0.299, 0.587, 0.114));
+        let iris = 1.0 - smoothstep(0.08, 0.42, luma);
+        let eye_glow = clamp(u.params_a.z, 0.0, 1.0);
+        emissive = vec3<f32>(4.2, 0.05, 0.09) * (iris * 0.85 + tex.a * 2.2) * eye_glow;
+        spec_pow = 64.0;
+        spec_strength = 0.9;
+    } else if (mat >= 8.5) {
+        // 9: alpha-tested textured (hair strands, lashes, cutout cloth)
+        let tex = textureSample(base_color_texture, base_color_sampler, inp.uv);
+        if (tex.a * inp.color.a < 0.42) {
+            discard;
+        }
+        albedo = tex.rgb * inp.color.rgb;
+        spec_pow = 44.0;
+        spec_strength = 0.75;
+    } else if (mat >= 7.5) {
+        // 8: opaque textured, or tint-only when the material has no usable base-color map
+        albedo = textureSample(base_color_texture, base_color_sampler, inp.uv).rgb * inp.color.rgb;
+        spec_pow = 44.0;
+        spec_strength = 0.75;
+    } else if (mat < 0.5) {
         // 0: Rich antique hammered gold (true linear RGB)
         let patina = 0.86 + 0.14 * sin(inp.uv.x * 28.0 + inp.uv.y * 16.0);
         albedo = vec3<f32>(0.76, 0.46, 0.11) * patina;

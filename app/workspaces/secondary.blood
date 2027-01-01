@@ -186,7 +186,7 @@ pub fn render_sanctum(s: State, mut v: ui.View<Msg>) {
         v.col("san_diag", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
             v.text("sd_l", "Runtime Diagnostics", label_st)
             v.text("sd_1", "• UI Host: Blood 0.0.30 (Win32 + D3D12 + DirectWrite + DirectComposition)", sub_st)
-            v.text("sd_2", "• 3D Renderer: ${s.r3d_backend} -> UI_CAP_EXTERNAL_TEX (2x 384x384 BGRA8)", sub_st)
+            v.text("sd_2", "• 3D Renderer: ${s.r3d_backend} -> UI_CAP_EXTERNAL_TEX (2x 512x512 BGRA8)", sub_st)
             v.text("sd_3", "• Chalice: ${s.last_raster_us} us  |  Vampire: ${s.last_vampire_us} us  |  Upload: ${s.last_upload_us} us  |  Frames: ${s.frames}", sub_st)
             let fs_s = if s.fs_mode { "V 0.5.3 JSON-lines IPC (${s.current_path})" } else { "Sample VFS (offline)" }
             v.text("sd_4", "• Filesystem Engine: $fs_s  •  Planned M4: Rust HTTP/HTTPS engine", sub_st)

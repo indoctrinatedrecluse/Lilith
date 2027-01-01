@@ -9,6 +9,9 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub mat_id: f32,
+    pub joints: [u16; 4],
+    pub weights: [f32; 4],
+    pub color: [f32; 4],
 }
 
 impl Vertex {
@@ -18,6 +21,9 @@ impl Vertex {
             normal: normal.normalize_or(Vec3::Y).to_array(),
             uv: uv.to_array(),
             mat_id,
+            joints: [0; 4],
+            weights: [0.0; 4],
+            color: [1.0; 4],
         }
     }
 }

@@ -1,8 +1,9 @@
 pub mod mesh;
+pub mod avatar;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
-use std::ffi::CStr;
+use std::ffi::{CStr, c_char};
 use std::slice;
 use std::sync::Mutex;
 use wgpu::util::DeviceExt;
@@ -24,6 +25,17 @@ struct FrameUniforms {
     params_b: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+struct BoneUniforms {
+    matrices: [[[f32; 4]; 4]; avatar::MAX_AVATAR_JOINTS],
+}
+
+struct TextureBinding {
+    _texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+}
+
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -36,9 +48,99 @@ pub struct Renderer {
     depth_view: wgpu::TextureView,
     readback_buf: wgpu::Buffer,
     uniform_buf: wgpu::Buffer,
+    bone_buf: wgpu::Buffer,
+    texture_layout: wgpu::BindGroupLayout,
+    default_texture: TextureBinding,
     bind_group: wgpu::BindGroup,
     bg_pipeline: wgpu::RenderPipeline,
     mesh_pipeline: wgpu::RenderPipeline,
+    avatar: Option<avatar::AvatarModel>,
+    avatar_textures: Vec<TextureBinding>,
+}
+
+fn downsample_rgba(source: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let next_width = (width / 2).max(1);
+    let next_height = (height / 2).max(1);
+    let mut out = vec![0u8; (next_width * next_height * 4) as usize];
+    for y in 0..next_height {
+        for x in 0..next_width {
+            let mut sum = [0u32; 4];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let sx = (x * 2 + dx).min(width - 1);
+                    let sy = (y * 2 + dy).min(height - 1);
+                    let i = ((sy * width + sx) * 4) as usize;
+                    for c in 0..4 {
+                        sum[c] += source[i + c] as u32;
+                    }
+                }
+            }
+            let o = ((y * next_width + x) * 4) as usize;
+            for c in 0..4 {
+                out[o + c] = (sum[c] / 4) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn create_texture_binding(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    label: &str,
+) -> TextureBinding {
+    let mip_level_count = (width.max(height) as f32).log2().floor() as u32 + 1;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let mut mip_width = width;
+    let mut mip_height = height;
+    let mut mip_data = rgba.to_vec();
+    for mip_level in 0..mip_level_count {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &mip_data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(mip_width * 4), rows_per_image: Some(mip_height) },
+            wgpu::Extent3d { width: mip_width, height: mip_height, depth_or_array_layers: 1 },
+        );
+        if mip_level + 1 < mip_level_count {
+            mip_data = downsample_rgba(&mip_data, mip_width, mip_height);
+            mip_width = (mip_width / 2).max(1);
+            mip_height = (mip_height / 2).max(1);
+        }
+    }
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("lilith-r3d-avatar-sampler"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        address_mode_w: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+        ],
+    });
+    TextureBinding { _texture: texture, bind_group }
 }
 
 fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
@@ -145,11 +247,29 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let bone_init = BoneUniforms {
+            matrices: [Mat4::IDENTITY.to_cols_array_2d(); avatar::MAX_AVATAR_JOINTS],
+        };
+        let bone_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("lilith-r3d-bones"),
+            contents: bytemuck::bytes_of(&bone_init),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lilith-r3d-bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }, wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -165,17 +285,53 @@ impl Renderer {
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: uniform_buf.as_entire_binding(),
+            }, wgpu::BindGroupEntry {
+                binding: 1,
+                resource: bone_buf.as_entire_binding(),
             }],
         });
 
+        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("lilith-r3d-texture-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let default_texture = create_texture_binding(&device, &queue, &texture_layout, 1, 1, &[255, 255, 255, 255], "lilith-r3d-default-texture");
+
+        let shader_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lilith-r3d-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
         });
+        let shader_error = pollster::block_on(shader_scope.pop());
+        let compilation = pollster::block_on(shader.get_compilation_info());
+        if let Some(message) = compilation.messages.iter().find(|m| m.message_type == wgpu::CompilationMessageType::Error) {
+            let location = message.location.map(|l| format!("{}:{}", l.line_number, l.line_position)).unwrap_or_else(|| "unknown".into());
+            return Err(format!("WGSL {location}: {}", message.message));
+        }
+        if let Some(error) = shader_error {
+            return Err(format!("wgpu shader validation failed: {error}"));
+        }
 
         let pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("lilith-r3d-pl"),
-            bind_group_layouts: &[Some(&bgl)],
+            bind_group_layouts: &[Some(&bgl), Some(&texture_layout)],
             immediate_size: 0,
         });
 
@@ -211,7 +367,10 @@ impl Renderer {
             cache: None,
         });
 
-        let vtx_attrs = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32];
+        let vtx_attrs = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32,
+            4 => Uint16x4, 5 => Float32x4, 6 => Float32x4
+        ];
         let vtx_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<mesh::Vertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -239,7 +398,7 @@ impl Renderer {
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: Some(wgpu::Face::Back),
+                cull_mode: None,
                 front_face: wgpu::FrontFace::Ccw,
                 ..Default::default()
             },
@@ -267,14 +426,42 @@ impl Renderer {
             depth_view,
             readback_buf,
             uniform_buf,
+            bone_buf,
+            texture_layout,
+            default_texture,
             bind_group,
             bg_pipeline,
             mesh_pipeline,
+            avatar: None,
+            avatar_textures: Vec::new(),
         })
     }
 
     pub fn backend_name(&self) -> &str {
         &self.backend_name
+    }
+
+    pub fn load_avatar(&mut self, path: &str) -> Result<(usize, usize, usize, usize), String> {
+        let model = avatar::AvatarModel::load(path)?;
+        let summary = (
+            model.mesh.verts.len(),
+            model.joint_names.len(),
+            model.animation_names.len(),
+            model.morph_names.len(),
+        );
+        self.avatar_textures = model.materials.iter().enumerate().map(|(i, material)| {
+            create_texture_binding(
+                &self.device,
+                &self.queue,
+                &self.texture_layout,
+                material.width,
+                material.height,
+                &material.rgba,
+                &format!("lilith-r3d-avatar-material-{i}"),
+            )
+        }).collect();
+        self.avatar = Some(model);
+        Ok(summary)
     }
 
     pub fn width(&self) -> u32 {
@@ -285,7 +472,14 @@ impl Renderer {
         self.height
     }
 
-    fn render_mesh(&self, mb: &mesh::MeshBuilder, uniforms: &FrameUniforms, out_bgra: &mut [u8]) -> Result<(), String> {
+    fn render_mesh(
+        &self,
+        mb: &mesh::MeshBuilder,
+        uniforms: &FrameUniforms,
+        out_bgra: &mut [u8],
+        ranges: Option<&[(usize, std::ops::Range<u32>)]>,
+        materials: Option<&[TextureBinding]>,
+    ) -> Result<(), String> {
         let need = (self.width * self.height * 4) as usize;
         if out_bgra.len() < need {
             return Err(format!("output buffer too small: {} < {}", out_bgra.len(), need));
@@ -333,13 +527,26 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_bind_group(1, &self.default_texture.bind_group, &[]);
             pass.set_pipeline(&self.bg_pipeline);
             pass.draw(0..3, 0..1);
 
             pass.set_pipeline(&self.mesh_pipeline);
             pass.set_vertex_buffer(0, vbuf.slice(..));
             pass.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..(mb.indices.len() as u32), 0, 0..1);
+            if let (Some(ranges), Some(materials)) = (ranges, materials) {
+                for (material, indices) in ranges {
+                    if let Some(texture) = materials.get(*material) {
+                        pass.set_bind_group(1, &texture.bind_group, &[]);
+                    } else {
+                        pass.set_bind_group(1, &self.default_texture.bind_group, &[]);
+                    }
+                    pass.draw_indexed(indices.clone(), 0, 0..1);
+                }
+            } else {
+                pass.set_bind_group(1, &self.default_texture.bind_group, &[]);
+                pass.draw_indexed(0..(mb.indices.len() as u32), 0, 0..1);
+            }
         }
 
         enc.copy_texture_to_buffer(
@@ -411,11 +618,11 @@ impl Renderer {
             params_b: [1.45, 1.15, 0.0, 0.0],
         };
         let mb = mesh::build_chalice_scene(yaw, fill, agitation, glow, time_s);
-        self.render_mesh(&mb, &uniforms, out_bgra)
+        self.render_mesh(&mb, &uniforms, out_bgra, None, None)
     }
 
     pub fn render_vampire(
-        &self,
+        &mut self,
         awaken: f32,
         breath: f32,
         eyelid: f32,
@@ -426,9 +633,15 @@ impl Renderer {
         out_bgra: &mut [u8],
     ) -> Result<(), String> {
         let aspect = self.width as f32 / self.height as f32;
-        let cam_pos = Vec3::new(0.0, 0.28, 2.45);
-        let view = look_at_rh(cam_pos, Vec3::new(0.0, 0.10, 0.0), Vec3::Y);
-        let proj = perspective_rh(38.0_f32.to_radians(), aspect, 0.1, 20.0);
+        let (cam_pos, target, fov) = if let Some(model) = &self.avatar {
+            let fov = 30.0_f32;
+            let distance = (model.portrait.height * 0.5) / (fov.to_radians() * 0.5).tan();
+            (model.portrait.center + Vec3::new(0.0, 0.0, distance), model.portrait.center, fov)
+        } else {
+            (Vec3::new(0.0, 0.28, 2.45), Vec3::new(0.0, 0.10, 0.0), 38.0)
+        };
+        let view = look_at_rh(cam_pos, target, Vec3::Y);
+        let proj = perspective_rh(fov.to_radians(), aspect, 0.05, 20.0);
         let awk = awaken.clamp(0.0, 1.0);
         let uniforms = FrameUniforms {
             view_proj: (proj * view).to_cols_array_2d(),
@@ -436,8 +649,19 @@ impl Renderer {
             params_a: [awk, eyelid.clamp(0.0, 1.0), eye_glow.clamp(0.0, 1.0), 1.0],
             params_b: [0.95 + awk * 0.65, 0.75 + awk * 1.15, 0.0, 0.0],
         };
+        if let Some(model) = &mut self.avatar {
+            model.pose_face(awk, breath, eyelid, sway);
+        }
+        if self.avatar.is_some() {
+            let palette = BoneUniforms {
+                matrices: self.avatar.as_ref().unwrap().joint_matrices(awk, breath, eyelid, head_pitch, sway, time_s),
+            };
+            self.queue.write_buffer(&self.bone_buf, 0, bytemuck::bytes_of(&palette));
+            let model = self.avatar.as_ref().unwrap();
+            return self.render_mesh(&model.mesh, &uniforms, out_bgra, Some(&model.ranges), Some(&self.avatar_textures));
+        }
         let mb = mesh::build_vampire_scene(awk, breath, eyelid, head_pitch, eye_glow, sway, time_s);
-        self.render_mesh(&mb, &uniforms, out_bgra)
+        self.render_mesh(&mb, &uniforms, out_bgra, None, None)
     }
 }
 
@@ -452,6 +676,28 @@ pub extern "C" fn lilith_r3d_create(width: u32, height: u32) -> *mut Renderer {
         Err(e) => {
             set_error(e);
             std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lilith_r3d_load_avatar(r: *mut Renderer, path: *const c_char) -> i32 {
+    if r.is_null() || path.is_null() {
+        set_error("null renderer or avatar path passed to lilith_r3d_load_avatar");
+        return 0;
+    }
+    let path = match unsafe { CStr::from_ptr(path) }.to_str() {
+        Ok(p) => p,
+        Err(e) => {
+            set_error(format!("avatar path is not UTF-8: {e}"));
+            return 0;
+        }
+    };
+    match unsafe { &mut *r }.load_avatar(path) {
+        Ok(_) => 1,
+        Err(e) => {
+            set_error(e);
+            0
         }
     }
 }
@@ -506,7 +752,7 @@ pub unsafe extern "C" fn lilith_r3d_render_vampire(
         set_error("null pointer passed to lilith_r3d_render_vampire");
         return 0;
     }
-    let renderer = unsafe { &*r };
+    let renderer = unsafe { &mut *r };
     let buf = unsafe { slice::from_raw_parts_mut(out_bgra, out_len) };
     match renderer.render_vampire(awaken, breath, eyelid, head_pitch, eye_glow, sway, time_s, buf) {
         Ok(()) => 1,

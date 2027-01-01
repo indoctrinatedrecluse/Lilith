@@ -27,13 +27,29 @@ fn write_bmp(path: &str, bgra: &[u8], w: u32, h: u32) -> std::io::Result<()> {
 }
 
 fn main() {
-    let size = 384u32;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let avatar_arg = args.iter().find(|a| a.parse::<u32>().is_err()).cloned();
+    let size: u32 = args.iter().find_map(|a| a.parse::<u32>().ok()).unwrap_or(384);
     let t0 = Instant::now();
-    let r = Renderer::new(size, size).expect("init wgpu renderer");
+    let mut r = Renderer::new(size, size).expect("init wgpu renderer");
     println!("Backend: {} (init in {:?})", r.backend_name(), t0.elapsed());
 
     let mut buf = vec![0u8; (size * size * 4) as usize];
     std::fs::create_dir_all("d:/Projects/Lilith/build").ok();
+
+    if let Some(path) = avatar_arg {
+        let (vertices, joints, animations, morphs) = r.load_avatar(&path).expect("load glTF avatar");
+        println!("Avatar: {vertices} vertices, {joints} joints, {animations} animation clips, {morphs} morph targets");
+        let t = Instant::now();
+        r.render_vampire(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, &mut buf).expect("render sleeping glTF avatar");
+        write_bmp("d:/Projects/Lilith/build/avatar-sleep.bmp", &buf, size, size).unwrap();
+        r.render_vampire(0.55, 1.1, 0.69, -0.033, 0.538, 0.4, 1.7, &mut buf).expect("render stirring glTF avatar");
+        write_bmp("d:/Projects/Lilith/build/avatar-mid.bmp", &buf, size, size).unwrap();
+        r.render_vampire(0.95, 1.2, 0.95, -0.057, 1.0, 0.6, 2.2, &mut buf).expect("render awake glTF avatar");
+        println!("Skinned avatar sleep+mid+awake renders: {:?}", t.elapsed());
+        write_bmp("d:/Projects/Lilith/build/avatar-awake.bmp", &buf, size, size).unwrap();
+        return;
+    }
 
     let tc = Instant::now();
     r.render_chalice(0.45, 0.72, 0.85, 0.35, 1.4, &mut buf).expect("chalice");

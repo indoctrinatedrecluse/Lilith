@@ -117,10 +117,19 @@ fn wants_chalice_live(s: State) -> bool {
     false
 }
 
+fn vampire_settling(d: DirectorState) -> bool {
+    let settling = if d.vampire_target_awaken > d.vampire_awaken { d.vampire_target_awaken - d.vampire_awaken > 0.002 } else { d.vampire_awaken - d.vampire_target_awaken > 0.002 }
+    if settling { return true }
+    let raw_lid = dir_clamp01((d.vampire_awaken - 0.12) / 0.62)
+    let lid_diff = if d.vampire_eyelid > raw_lid { d.vampire_eyelid - raw_lid } else { raw_lid - d.vampire_eyelid }
+    if lid_diff > 0.01 { return true }
+    let blink_cycle = d.elapsed_s - std.f32.floor(d.elapsed_s / 5.4) * 5.4
+    d.vampire_awaken > 0.5 && blink_cycle > 5.15
+}
+
 fn wants_vampire_live(s: State) -> bool {
     if s.anim_mode != AnimIntensity.Full { return false }
-    let settling = if s.director.vampire_target_awaken > s.director.vampire_awaken { s.director.vampire_target_awaken - s.director.vampire_awaken > 0.002 } else { s.director.vampire_awaken - s.director.vampire_target_awaken > 0.002 }
-    let active = s.fs_waiting_response || settling
+    let active = s.fs_waiting_response || vampire_settling(s.director)
     if s.workspace == Workspace.Rituals { return active }
     if s.workspace == Workspace.Vault && s.show_inspector {
         return active && (s.selected_id == 109u64 || s.selected_id == 130u64 || s.selected_id == 131u64)
@@ -616,6 +625,16 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
     defer R3d.close(r3d_h)
     let backend = if r3d_h != 0u64 { read_r3d_backend(r3d_h) } else { "Fallback CPU" }
     log("Lilith M3 3D backend: $backend\n")
+    if r3d_h != 0u64 {
+        let avatar_path = "assets\\DaemonGirl_BusinessSuit_Rigged.glb"
+        let avatar_bytes = std.bytes.of_str(avatar_path)
+        avatar_bytes.push_byte(0u8)
+        if R3d.load_avatar(r3d_h, avatar_bytes.view_of()) != 0 {
+            log("Lilith wgpu skinned vampire asset loaded from $avatar_path\n")
+        } else {
+            log("Lilith GLB avatar unavailable; using procedural 3D fallback\n")
+        }
+    }
 
     let slot_ch = ui.ExternalSlot { raw: 1u32 }
     let slot_vp = ui.ExternalSlot { raw: 2u32 }
@@ -771,7 +790,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
         let dl_running = (state.dl_active_operation > 0u64 || state.sim_download_active) && !state.downloads[0].paused && !state.downloads[0].done
         let rit_running = state.fs_waiting_response && (state.fs_active_kind == "copy" || state.fs_active_kind == "move")
         let ch_settling = if state.director.chalice_target_fill > state.director.chalice_fill { state.director.chalice_target_fill - state.director.chalice_fill > 0.002 } else { state.director.chalice_fill - state.director.chalice_target_fill > 0.002 }
-        let vp_settling = if state.director.vampire_target_awaken > state.director.vampire_awaken { state.director.vampire_target_awaken - state.director.vampire_awaken > 0.002 } else { state.director.vampire_awaken - state.director.vampire_target_awaken > 0.002 }
+        let vp_settling = vampire_settling(state.director)
         if dl_running || rit_running || ch_settling || vp_settling || state.director.chalice_complete_hold > 0.0 {
             director_step(mut state.director, dt_s, dl_running, rit_running)
         }

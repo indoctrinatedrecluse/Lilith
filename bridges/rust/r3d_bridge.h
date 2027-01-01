@@ -9,6 +9,7 @@ extern "C" {
 // Keeps Blood link clean with zero hardcoded .lib paths and graceful fallback.
 uint64_t lilith_r3d_open(uint32_t width, uint32_t height);
 void     lilith_r3d_close(uint64_t handle);
+int32_t  lilith_r3d_load_avatar(uint64_t handle, const char *path);
 int32_t  lilith_r3d_draw_chalice(
     uint64_t handle,
     float yaw,

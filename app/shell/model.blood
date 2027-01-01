@@ -2,8 +2,8 @@
 /// reusable 3D chalice software rasterizer (feeding Blood's `UI_CAP_EXTERNAL_TEX` slot).
 namespace lilith
 
-pub const TEX_W: u64 = 384u64
-pub const TEX_H: u64 = 384u64
+pub const TEX_W: u64 = 512u64
+pub const TEX_H: u64 = 512u64
 
 @derive(Copy, Eq)
 pub enum Workspace { Vault, Hunt, Rituals, Sanctum }

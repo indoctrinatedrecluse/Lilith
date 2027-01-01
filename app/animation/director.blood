@@ -38,7 +38,7 @@ pub struct DirectorState {
     pub vampire_target_awaken: f32 = 0.54
     pub vampire_awaken: f32 = 0.54
     pub vampire_breath_phase: f32 = 0.0
-    pub vampire_eyelid: f32 = 0.50
+    pub vampire_eyelid: f32 = 0.68
     pub vampire_head_pitch: f32 = 0.0
     pub vampire_eye_glow: f32 = 0.45
     pub vampire_sway: f32 = 0.0

@@ -4,6 +4,7 @@ namespace lilith
 pub extern service R3d {
     fn open(width: u32, height: u32) -> u64 = "lilith_r3d_open";
     fn close(handle: u64) = "lilith_r3d_close";
+    fn load_avatar(handle: u64, path: [u8]) -> i32 = "lilith_r3d_load_avatar";
     fn draw_chalice(
         handle: u64,
         yaw: f32,

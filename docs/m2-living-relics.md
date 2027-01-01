@@ -15,7 +15,7 @@
    - Drives **Chalice** (`chalice_fill`, `chalice_agitation`, `chalice_glow`, `chalice_complete_hold`, `chalice_yaw`) and **Awakening Vampire** (`vampire_awaken`, `vampire_breath_phase`, `vampire_eyelid` + natural blink, `vampire_head_pitch`, `vampire_eye_glow`, `vampire_sway`).
 2. **Offscreen GPU Renderer** (`engines/renderer-wgpu/`)
    - `src/shader.wgsl` — True linear-RGB lighting rendered into `Bgra8UnormSrgb` (hardware sRGB encoding matching Blood's D3D12 external SRV), with gothic cathedral arch backdrop, flickering candle key + moonlight fill + crimson rim light, Fresnel metallic gold, glossy crimson blood liquid with multi-octave ripple normals, deep ruby cabochons, glowing emissive vampire eyes, and golden ember motes.
-   - `src/mesh.rs` — Verified outward-CCW high-tessellation procedural meshes (stepped chalice + knop + filigree + inner bowl + blood surface + droplets + completion ring; hierarchical vampire bust stand-in with cloak, collar wings, tiara, bowed→upright head rig, parting eyelids, and glowing irises). Ready to swap in real Blender `.glb` + skeletal skinning without changing the Blood boundary.
+   - `src/mesh.rs` and `src/avatar.rs` ? Procedural chalice plus a GPU-skinned glTF/GLB avatar path with joint palettes, UVs, embedded base-color maps, and material ranges. The procedural vampire remains the missing/invalid-asset fallback.
 
 ## Measured GPU Performance (`384×384` BGRA8)
 
@@ -34,6 +34,6 @@
 
 ## Honest Next-Stage Notes
 
-- The M2 vampire bust is a procedural stand-in validating the real-time hierarchical rig, eyelid/eye-glow interpolation, and dual external texture pipeline. Replacing it with a bespoke Blender `.glb` character (or Mixamo test humanoid) in a future asset pass drops straight into `engines/renderer-wgpu`.
+- The current avatar asset loads 91,706 vertices, 560 joints, and 53 facial morph targets (shirts, lingerie variant and translucent overlays filtered). Real 2K/4K base-color maps are recovered from the local asset pack. The rigged GLB still contains no animation clips, so authored clip playback remains open; the loader drives hierarchical procedural rig poses (breathing spine, head/neck, eyelids, gaze, hair/ponytail chains, ears, earrings, tail) with arms rested at the sides (no T-pose) and Director-driven facial morphs from named deform bones. Idle gating waits for awakening, eyelid, and blink settling before freezing the portrait. See [the avatar loader note](avatar-glb-loader.md) for the tested asset and re-export requirement.
 - **Next milestone: M3 — Vault Opens** (V-backed local filesystem engine over narrow versioned JSON-lines IPC, enumerating real directories and driving the Awakening vampire from real copy/move operations).
 

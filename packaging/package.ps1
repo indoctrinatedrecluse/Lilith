@@ -31,4 +31,21 @@ foreach ($name in $required) {
     Copy-Item -LiteralPath (Join-Path $buildDir $name) -Destination (Join-Path $outDir $name) -Force
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README.md") -Destination (Join-Path $outDir "README.txt") -Force
+$avatarAssets = @(
+    @{ Source = (Join-Path $repo "assets\DaemonGirl_BusinessSuit_Rigged.glb"); Name = "DaemonGirl_BusinessSuit_Rigged.glb" },
+    @{ Source = (Join-Path $repo "assets\DaemonGirl_FacialExpressionMorphs.glb"); Name = "DaemonGirl_FacialExpressionMorphs.glb" }
+)
+if (Test-Path -LiteralPath $avatarAssets[0].Source -PathType Leaf) {
+    $assetDir = Join-Path $outDir "assets"
+    New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+    foreach ($asset in $avatarAssets) {
+        if (Test-Path -LiteralPath $asset.Source -PathType Leaf) {
+            Copy-Item -LiteralPath $asset.Source -Destination (Join-Path $assetDir $asset.Name) -Force
+        }
+    }
+    $textureDir = Join-Path $repo "assets\textures"
+    if (Test-Path -LiteralPath $textureDir -PathType Container) {
+        Copy-Item -LiteralPath $textureDir -Destination (Join-Path $assetDir "textures") -Recurse -Force
+    }
+}
 Write-Output "Packaged Lilith $Version to $outDir"

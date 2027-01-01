@@ -42,6 +42,23 @@ try {
 
     Copy-Item -LiteralPath (Join-Path $repo "engines\renderer-wgpu\target\release\lilith_r3d.dll") -Destination (Join-Path $buildDir "lilith_r3d.dll") -Force
     Copy-Item -LiteralPath (Join-Path $repo "engines\downloads-rust\target\release\lilith-dl-rs.exe") -Destination (Join-Path $buildDir "lilith-dl-rs.exe") -Force
+    $avatarAssets = @(
+        @{ Source = (Join-Path $repo "assets\DaemonGirl_BusinessSuit_Rigged.glb"); Name = "DaemonGirl_BusinessSuit_Rigged.glb" },
+        @{ Source = (Join-Path $repo "assets\DaemonGirl_FacialExpressionMorphs.glb"); Name = "DaemonGirl_FacialExpressionMorphs.glb" }
+    )
+    if (Test-Path -LiteralPath $avatarAssets[0].Source -PathType Leaf) {
+        $assetDir = Join-Path $buildDir "assets"
+        New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+        foreach ($asset in $avatarAssets) {
+            if (Test-Path -LiteralPath $asset.Source -PathType Leaf) {
+                Copy-Item -LiteralPath $asset.Source -Destination (Join-Path $assetDir $asset.Name) -Force
+            }
+        }
+        $textureDir = Join-Path $repo "assets\textures"
+        if (Test-Path -LiteralPath $textureDir -PathType Container) {
+            Copy-Item -LiteralPath $textureDir -Destination (Join-Path $assetDir "textures") -Recurse -Force
+        }
+    }
 
     Invoke-Checked "Build Lilith app" { & $bloodExe build -o (Join-Path $buildDir "lilith.exe") }
 

@@ -56,3 +56,7 @@ Lilith_Project_Blueprint_and_POC_Roadmap.docx
 
 # Local agent/runtime files
 .github/modernize/.runtime/
+
+# Private avatar artwork (user-supplied; see docs/avatar-glb-loader.md)
+/assets/*.glb
+/assets/textures/

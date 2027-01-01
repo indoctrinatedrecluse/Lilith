@@ -83,7 +83,10 @@ Detailed log: [docs/m2-living-relics.md](docs/m2-living-relics.md)
 - [x] Build dynamic C ABI bridge (`bridges/rust/r3d_bridge.c` + `app/shell/r3d.blood`) with graceful CPU chalice fallback if `lilith_r3d.dll` is absent.
 - [x] Wire dual `UI_CAP_EXTERNAL_TEX` slots (`slot 1` = Chalice, `slot 2` = Vampire) into **The Hunt**, **The Rituals**, and **The Vault Inspector** with interactive simulation controls (`Pause`, `+20%`, `Complete`, `Reset`, `Sleep`, `Stir`, `Awaken`).
 - [x] Visually verify all 4 end-to-end `1920×1140` views (`m2-hunt-chalice.png`, `m2-rituals-sleep.png`, `m2-rituals-awake.png`, `m2-vault-vamp.png`).
-- [ ] *(Optional asset upgrade, non-blocking for M4/M5)* Swap procedural vampire bust for a bespoke Blender `.glb` character or Mixamo rigged humanoid inside `engines/renderer-wgpu/`.
+- [x] Add a GPU-skinned glTF/GLB avatar loader with embedded and external 4K base-color maps, mipmapped alpha-tested hair, waist-up portrait framing, and the procedural scene as fallback.
+- [x] Load the DaemonGirl facial-expression GLB (53 ARKit-style morph targets matched vertex-for-vertex) and drive an awakening expression from the Animation Director.
+- [x] Add hierarchical procedural rig animation driven by Animation Director signals: breathing spine, neck/head, eyelids, gaze saccades, hair/ponytail chains, ears, earrings, and tail.
+- [ ] Load authored animation clips once the supplied GLB includes exported glTF animation tracks (the current file reports zero clips).
 
 ---
 
