@@ -99,8 +99,8 @@ targets drive the face.
 `tools/capture-rituals-gif.ps1` drives the live Rituals window through a
 Sleep → Awaken → Sleep cycle, capturing the full app interface (portrait, status
 readouts, and workspace UI), and writes a looping GIF to
-`docs/rituals-avatar-progression.gif` (generated output is gitignored). It requires the
-built app in `build/` and Python with Pillow.
+`docs/rituals-avatar-progression.gif` (used as the WIP demo in the root README). It
+requires the built app in `build/` and Python with Pillow.
 
 ## Asset distribution
 
