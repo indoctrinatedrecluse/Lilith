@@ -105,6 +105,11 @@ pub enum Msg {
     ToggleInspector
     SetSearch { text: str }
     ClearSearch
+    SearchEverywhere
+    FindDuplicates
+    InspectArchive
+    ExtractArchive
+    SetArchiveDestination { path: str }
     SelectEntry { id: u64 }
     OpenEntry { id: u64 }
     OpenSelected
@@ -183,6 +188,13 @@ pub struct State {
     pub selected_id: u64 = 106u64 // Lilith_001.png pre-selected
     pub all_selected: bool = false
     pub search: str = ""
+    pub global_search_active: bool = false
+    pub global_search_kind: str = "search"
+    pub global_query: str = ""
+    pub archive_path: str = ""
+    pub archive_destination: str = ""
+    pub archive_items: Vec<str> = []
+    pub index_path: str = ""
     pub status_msg: str = "Ready • M2 Living Relics (wgpu + Animation Director)"
     pub last_click_id: u64 = 0u64
     pub last_click_ns: u64 = 0u64

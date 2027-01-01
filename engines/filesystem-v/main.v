@@ -3,6 +3,8 @@ module main
 import os
 import time
 import x.json2
+import crypto.sha256
+import strconv
 
 const proto_version = 1
 const copy_chunk_bytes = 65536
@@ -14,6 +16,138 @@ struct JsonReq {
 	path string
 	src  string
 	dst  string
+	query string
+}
+
+fn archive_tool() string {
+	return os.find_abs_path_of_executable('tar.exe') or { '' }
+}
+
+fn archive_command(args []string) !(string, int, string) {
+	tool := archive_tool()
+	if tool.len == 0 {
+		return error('Windows tar.exe (libarchive) was not found on PATH')
+	}
+	mut p := os.new_process(tool)
+	p.set_args(args)
+	p.use_stdio_ctl = true
+	p.run()
+	stdout := p.stdout_slurp()
+	stderr := p.stderr_slurp()
+	p.wait()
+	code := p.code
+	p.close()
+	return stdout, code, stderr
+}
+
+fn archive_paths_safe(listing string) bool {
+	for raw in listing.split_into_lines() {
+		item := raw.trim_space().replace('\\', '/')
+		if item.len == 0 || item.starts_with('/') || (item.len >= 2 && item[1] == `:`) {
+			return false
+		}
+		for part in item.split('/') {
+			if part == '..' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+fn handle_archive_list(id u64, archive string) {
+	if !os.exists(archive) || os.is_dir(archive) {
+		emit_err(id, 'not_found', 'archive file not found')
+		return
+	}
+	out, code, stderr := archive_command(['-tf', archive]) or {
+		emit_err(id, 'archive_unavailable', err.msg())
+		return
+	}
+	if code != 0 {
+		emit_err(id, 'archive_error', stderr.trim_space())
+		return
+	}
+	if !archive_paths_safe(out) {
+		emit_err(id, 'unsafe_archive', 'archive contains an absolute or traversal path')
+		return
+	}
+	mut items := []string{}
+	for item in out.split_into_lines() {
+		if item.trim_space().len > 0 {
+			items << '"${json_esc(item)}"'
+		}
+	}
+	emit('{"v":${proto_version},"id":${id},"type":"archive_entries","items":[${items.join(",")}]}' )
+}
+
+fn handle_archive_extract(id u64, archive string, destination string) {
+	if !os.exists(archive) || os.is_dir(archive) {
+		emit_err(id, 'not_found', 'archive file not found')
+		return
+	}
+	if os.exists(destination) {
+		emit_err(id, 'already_exists', 'extraction destination must not already exist')
+		return
+	}
+	listing, list_code, list_err := archive_command(['-tf', archive]) or {
+		emit_err(id, 'archive_unavailable', err.msg())
+		return
+	}
+	if list_code != 0 {
+		emit_err(id, 'archive_error', list_err.trim_space())
+		return
+	}
+	if !archive_paths_safe(listing) {
+		emit_err(id, 'unsafe_archive', 'archive contains an absolute or traversal path')
+		return
+	}
+	verbose, verbose_code, verbose_err := archive_command(['-tvf', archive]) or {
+		emit_err(id, 'archive_unavailable', err.msg())
+		return
+	}
+	if verbose_code != 0 {
+		emit_err(id, 'archive_error', verbose_err.trim_space())
+		return
+	}
+	for row in verbose.split_into_lines() {
+		trimmed := row.trim_space()
+		if trimmed.len > 0 && trimmed[0] != `-` && trimmed[0] != `d` {
+			emit_err(id, 'unsafe_archive', 'archive links and special files are not extracted')
+			return
+		}
+	}
+	total_entries := u64(listing.split_into_lines().filter(it.trim_space().len > 0).len)
+	emit_event(id, 'extract', 'preparing', 0, total_entries, 0)
+	os.mkdir_all(destination) or {
+		emit_event(id, 'extract', 'failed', 0, total_entries, 0)
+		emit_err(id, 'io_error', err.msg())
+		return
+	}
+	emit_event(id, 'extract', 'running', 0, total_entries, 0)
+	_, code, stderr := archive_command(['-xf', archive, '-C', destination]) or {
+		os.rmdir_all(destination) or {}
+		emit_event(id, 'extract', 'failed', 0, total_entries, 0)
+		emit_err(id, 'archive_unavailable', err.msg())
+		return
+	}
+	if code != 0 {
+		os.rmdir_all(destination) or {}
+		emit_event(id, 'extract', 'failed', 0, total_entries, 0)
+		emit_err(id, 'archive_error', stderr.trim_space())
+		return
+	}
+	emit_event(id, 'extract', 'completed', total_entries, total_entries, 0)
+	emit_ok(id, 'extracted archive to ${destination}')
+}
+
+struct IndexEntry {
+	path string
+	name string
+	is_dir bool
+	size_bytes u64
+	modified_unix i64
+	ext string
 }
 
 fn json_esc(s string) string {
@@ -118,6 +252,219 @@ fn handle_list(id u64, target string) {
 	all << files
 	par := parent_path_of(raw_path)
 	emit('{"v":${proto_version},"id":${id},"type":"entries","path":"${json_esc(raw_path)}","parent":"${json_esc(par)}","items":[${all.join(",")}]}')
+}
+
+fn parse_size_filter(raw string) u64 {
+	value := raw.to_lower()
+	mut multiplier := u64(1)
+	mut number := value
+	if value.ends_with("kb") {
+		multiplier = 1024
+		number = value[..value.len - 2]
+	} else if value.ends_with("mb") {
+		multiplier = 1024 * 1024
+		number = value[..value.len - 2]
+	} else if value.ends_with("gb") {
+		multiplier = 1024 * 1024 * 1024
+		number = value[..value.len - 2]
+	}
+	return strconv.parse_uint(number, 10, 64) or { 0 } * multiplier
+}
+
+fn contains_folded(value string, needle string) bool {
+	return value.to_lower().contains(needle.to_lower())
+}
+
+fn matches_index_query(entry IndexEntry, query string) bool {
+	for raw_token in query.split(' ') {
+		token := raw_token.trim_space().to_lower()
+		if token.len == 0 {
+			continue
+		}
+		if token.starts_with('name:') {
+			if !contains_folded(entry.name, token[5..]) { return false }
+		} else if token.starts_with('path:') {
+			if !contains_folded(entry.path, token[5..]) { return false }
+		} else if token.starts_with('ext:') {
+			if entry.ext.to_lower() != token[4..].trim_left('.') { return false }
+		} else if token.starts_with('type:') {
+			kind := token[5..]
+			matches := match kind {
+				'folder' { entry.is_dir }
+				'archive' { entry.ext.to_lower() in ['zip', '7z', 'rar', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst', 'cab', 'iso'] }
+				'image' { entry.ext.to_lower() in ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'tif', 'tiff', 'exr'] }
+				'document' { !entry.is_dir && entry.ext.to_lower() in ['txt', 'md', 'pdf', 'doc', 'docx', 'rtf', 'odt'] }
+				'3d' { !entry.is_dir && entry.ext.to_lower() in ['obj', 'fbx', 'glb', 'gltf', 'blend', 'stl', 'usd', 'usdz'] }
+				else { false }
+			}
+			if !matches { return false }
+		} else if token.starts_with('size>=') {
+			if entry.size_bytes < parse_size_filter(token[6..]) { return false }
+		} else if token.starts_with('size<=') {
+			if entry.size_bytes > parse_size_filter(token[6..]) { return false }
+		} else if token.starts_with('size>') {
+			if entry.size_bytes <= parse_size_filter(token[5..]) { return false }
+		} else if token.starts_with('size<') {
+			if entry.size_bytes >= parse_size_filter(token[5..]) { return false }
+		} else if token.starts_with('size=') {
+			if entry.size_bytes != parse_size_filter(token[5..]) { return false }
+		} else if !contains_folded(entry.name, token) && !contains_folded(entry.path, token) {
+			return false
+		}
+	}
+	return true
+}
+
+fn handle_index(id u64, root string, index_path string) {
+	if root.len == 0 || index_path.len == 0 {
+		emit_err(id, 'bad_arg', 'index requires root path and index path')
+		return
+	}
+	if !os.is_dir(root) {
+		emit_err(id, 'not_dir', 'index root is not a directory: ${root}')
+		return
+	}
+	if os.dir(index_path).len > 0 {
+		os.mkdir_all(os.dir(index_path)) or {
+			emit_err(id, 'io_error', err.msg())
+			return
+		}
+	}
+	index_abs := os.real_path(index_path)
+	temp_path := '${index_abs}.tmp-${id}'
+	mut out := os.create(temp_path) or {
+		emit_err(id, 'io_error', err.msg())
+		return
+	}
+	root_abs := os.real_path(root)
+	mut pending := [root_abs]
+	mut visited_dirs := map[string]bool{}
+	visited_dirs[root_abs.to_lower()] = true
+	mut count := u64(0)
+	mut skipped := u64(0)
+	mut failed := ''
+	for pending.len > 0 {
+		current := pending.pop()
+		children := os.ls(current) or {
+			skipped++
+			continue
+		}
+		for name in children {
+			full := os.join_path(current, name)
+			if full == index_abs || full == temp_path { continue }
+			stat := os.stat(full) or {
+				skipped++
+				continue
+			}
+			is_dir := os.is_dir(full)
+			entry := IndexEntry {
+				path: full
+				name: name
+				is_dir: is_dir
+				size_bytes: if is_dir { u64(0) } else { u64(stat.size) }
+				modified_unix: stat.mtime
+				ext: if is_dir { '' } else { os.file_ext(name).trim_left('.') }
+			}
+			line := json2.encode(entry)
+			out.writeln(line) or {
+				failed = err.msg()
+				break
+			}
+			count++
+			if count % 256 == 0 {
+				emit_event(id, 'index', 'running', count, 0, 0)
+			}
+			if is_dir {
+				canonical := os.real_path(full).to_lower()
+				if canonical !in visited_dirs {
+					visited_dirs[canonical] = true
+					pending << full
+				}
+			}
+		}
+		if failed.len > 0 { break }
+	}
+	out.close()
+	if failed.len > 0 {
+		os.rm(temp_path) or {}
+		emit_event(id, 'index', 'failed', count, 0, 0)
+		emit_err(id, 'io_error', failed)
+		return
+	}
+	os.mv(temp_path, index_path) or {
+		os.rm(temp_path) or {}
+		emit_event(id, 'index', 'failed', count, 0, 0)
+		emit_err(id, 'io_error', err.msg())
+		return
+	}
+	emit_event(id, 'index', 'completed', count, count, 0)
+	emit('{"v":${proto_version},"id":${id},"type":"indexed","root":"${json_esc(root)}","index":"${json_esc(index_path)}","count":${count},"skipped":${skipped}}')
+}
+
+fn handle_search(id u64, index_path string, query string) {
+	lines := os.read_lines(index_path) or {
+		emit_err(id, 'index_not_found', err.msg())
+		return
+	}
+	mut matched := u64(0)
+	for line in lines {
+		entry := json2.decode[IndexEntry](line) or { continue }
+		if !matches_index_query(entry, query) { continue }
+		matched++
+		emit('{"v":${proto_version},"id":${id},"type":"search_item","item":${json2.encode(entry)}}')
+	}
+	emit('{"v":${proto_version},"id":${id},"type":"search_complete","query":"${json_esc(query)}","count":${matched}}')
+}
+
+fn hash_file(path string) ?string {
+	mut file := os.open(path) or { return none }
+	defer { file.close() }
+	mut digest := sha256.new()
+	mut buf := []u8{len: copy_chunk_bytes}
+	total := u64(os.file_size(path))
+	mut done := u64(0)
+	for {
+		n := file.read(mut buf) or {
+			if done >= total { break }
+			return none
+		}
+		if n <= 0 { break }
+		digest.write(buf[..n]) or { return none }
+		done += u64(n)
+	}
+	return digest.sum([]).hex()
+}
+
+fn handle_duplicates(id u64, index_path string) {
+	lines := os.read_lines(index_path) or {
+		emit_err(id, 'index_not_found', err.msg())
+		return
+	}
+	mut by_size := map[u64][]IndexEntry{}
+	for line in lines {
+		entry := json2.decode[IndexEntry](line) or { continue }
+		if entry.is_dir { continue }
+		mut group := by_size[entry.size_bytes]
+		group << entry
+		by_size[entry.size_bytes] = group
+	}
+	mut group_id := u64(0)
+	for _, candidates in by_size {
+		if candidates.len < 2 { continue }
+		mut by_hash := map[string][]IndexEntry{}
+		for entry in candidates {
+			hash := hash_file(entry.path) or { continue }
+			mut group := by_hash[hash]
+			group << entry
+			by_hash[hash] = group
+		}
+		for hash, group in by_hash {
+			if group.len < 2 { continue }
+			group_id++
+			emit('{"v":${proto_version},"id":${id},"type":"duplicate_group","group_id":${group_id},"size_bytes":${group[0].size_bytes},"sha256":"${hash}","items":[${group.map(json2.encode(it)).join(",")}] }')
+		}
+	}
+	emit('{"v":${proto_version},"id":${id},"type":"duplicates_complete","groups":${group_id}}')
 }
 
 fn handle_mkdir(id u64, target string) {
@@ -314,6 +661,11 @@ fn handle_json_line(line string) bool {
 		'ping' { emit_ok(req.id, 'pong v${proto_version}') }
 		'drives' { handle_drives(req.id) }
 		'list' { handle_list(req.id, req.path) }
+		'index' { handle_index(req.id, req.path, req.dst) }
+		'search' { handle_search(req.id, req.path, req.query) }
+		'duplicates' { handle_duplicates(req.id, req.path) }
+		'archive_list' { handle_archive_list(req.id, req.path) }
+		'archive_extract' { handle_archive_extract(req.id, req.path, req.dst) }
 		'mkdir' { handle_mkdir(req.id, req.path) }
 		'delete' { handle_delete(req.id, req.path) }
 		'copy' { handle_copy_file(req.id, 'copy', req.src, req.dst) }
@@ -343,6 +695,26 @@ fn main() {
 			'--list' {
 				p := if args.len > 1 { args[1] } else { os.getwd() }
 				handle_list(1, p)
+				return
+			}
+			'--index' {
+				if args.len > 2 { handle_index(1, args[1], args[2]) } else { emit_err(1, 'bad_arg', 'missing root/index path') }
+				return
+			}
+			'--search' {
+				if args.len > 2 { handle_search(1, args[1], args[2]) } else { emit_err(1, 'bad_arg', 'missing index/query') }
+				return
+			}
+			'--duplicates' {
+				if args.len > 1 { handle_duplicates(1, args[1]) } else { emit_err(1, 'bad_arg', 'missing index path') }
+				return
+			}
+			'--archive-list' {
+				if args.len > 1 { handle_archive_list(1, args[1]) } else { emit_err(1, 'bad_arg', 'missing archive path') }
+				return
+			}
+			'--archive-extract' {
+				if args.len > 2 { handle_archive_extract(1, args[1], args[2]) } else { emit_err(1, 'bad_arg', 'missing archive/destination path') }
 				return
 			}
 			'--mkdir' {

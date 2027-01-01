@@ -140,6 +140,47 @@ fn render_inspector(s: State, mut v: ui.View<Msg>) {
                 if e.is_relic_3d {
                     badge_pill(mut v, "relic_tag", "LIVE 3D RELIC PREVIEW", true)
                 }
+                if s.fs_mode && e.kind == EntryKind.Archive {
+                    v.canvas("archive_rule", ui.Size { w: 224.0, h: 10.0 }) { mut c, _ =>
+                        paint_filigree_rule(mut c, 224.0, 10.0)
+                    }
+                    v.text("archive_heading", "ARCHIVE RITUAL", title_st)
+                    v.row("archive_actions", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        gothic_btn(mut v, "archive_inspect", "Inspect", true, s.fs_waiting_response, Msg.InspectArchive)
+                    }
+                    v.text("archive_destination_label", "Extract into a new folder", k_st)
+                    let dest_st = v.style(ui.Style {
+                        bg: .Some(c_void()),
+                        color: .Some(c_parchment()),
+                        border_w: 1.0,
+                        border: .Some(c_gold_dim()),
+                        radius: RADIUS_SM,
+                        pad: ui.Insets.xy(8.0, 5.0),
+                    })
+                    v.field("archive_destination", "Destination path", s.archive_destination, ui.FieldSpec {
+                        w: ui.Sizing.Fixed { pt: 226.0 },
+                        h: ui.Sizing.Fixed { pt: 29.0 },
+                        style: dest_st,
+                    }) { move path =>
+                        Msg.SetArchiveDestination { path: move path }
+                    }
+                    v.row("archive_extract_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                        gothic_btn(mut v, "archive_extract", "Extract Safely", true,
+                            s.fs_waiting_response || s.archive_path != e.full_path || s.archive_destination.trim().len() == 0u64,
+                            Msg.ExtractArchive)
+                    }
+                    if s.archive_path == e.full_path && s.archive_items.len() > 0u64 {
+                        v.text("archive_entry_count", "${s.archive_items.len()} entries", sub_st)
+                        for i in 0u64..s.archive_items.len() {
+                            if i < 8u64 {
+                                v.text("archive_item_${i}", s.archive_items[i], sub_st)
+                            }
+                        }
+                        if s.archive_items.len() > 8u64 {
+                            v.text("archive_more", "and ${s.archive_items.len() - 8u64} more...", k_st)
+                        }
+                    }
+                }
                 v.row("insp_acts", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
                     if e.kind == EntryKind.Folder && (e.target_loc > 0u64 || e.full_path.len() > 0u64) {
                         gothic_btn(mut v, "insp_open", "Open", true, false, Msg.OpenEntry { id: e.id })

@@ -132,7 +132,77 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
         }
         Msg.ClearSearch => {
             s.search = ""
-            s.status_msg = "Search cleared"
+            if s.global_search_active && s.fs_mode {
+                s.pending_fs_cmd = "list"
+                s.pending_fs_arg = s.current_path.clone()
+                s.status_msg = "Returning to ${s.current_path}"
+            } else {
+                s.status_msg = "Search cleared"
+            }
+        }
+        Msg.SearchEverywhere => {
+            if !s.fs_mode {
+                s.status_msg = "Global search requires the V filesystem engine"
+            } else if s.search.trim().len() == 0u64 {
+                s.status_msg = "Enter a search term or filters first"
+            } else {
+                s.global_query = s.search.clone()
+                s.global_search_kind = "search"
+                s.global_search_active = false
+                s.entries = []
+                s.pending_fs_cmd = "index"
+                s.pending_fs_arg = s.current_path.clone()
+                s.pending_fs_arg2 = s.index_path.clone()
+                s.status_msg = "Indexing ${s.current_path} for global search..."
+            }
+        }
+        Msg.FindDuplicates => {
+            if !s.fs_mode {
+                s.status_msg = "Duplicate detection requires the V filesystem engine"
+            } else {
+                s.global_query = ""
+                s.global_search_kind = "duplicates"
+                s.global_search_active = false
+                s.entries = []
+                s.pending_fs_cmd = "index"
+                s.pending_fs_arg = s.current_path.clone()
+                s.pending_fs_arg2 = s.index_path.clone()
+                s.status_msg = "Indexing ${s.current_path} for duplicate detection..."
+            }
+        }
+        Msg.InspectArchive => {
+            if !s.fs_mode {
+                s.status_msg = "Archive inspection requires the V filesystem engine"
+            } else {
+                match find_entry_ix(s, s.selected_id) {
+                    .Some(ix) => {
+                        if s.entries[ix].kind != EntryKind.Archive {
+                            s.status_msg = "Select an archive to inspect"
+                        } else {
+                            s.archive_path = s.entries[ix].full_path.clone()
+                            s.archive_destination = join_win_path(s.current_path, "${s.entries[ix].name}.extracted")
+                            s.archive_items = []
+                            s.pending_fs_cmd = "archive_list"
+                            s.pending_fs_arg = s.archive_path.clone()
+                            s.status_msg = "Inspecting ${s.entries[ix].name}..."
+                        }
+                    }
+                    .None => s.status_msg = "Select an archive to inspect"
+                }
+            }
+        }
+        Msg.SetArchiveDestination { path } => s.archive_destination = move path
+        Msg.ExtractArchive => {
+            if !s.fs_mode || s.archive_path.len() == 0u64 {
+                s.status_msg = "Inspect an archive before extracting it"
+            } else if s.archive_destination.trim().len() == 0u64 {
+                s.status_msg = "Choose a destination folder for extraction"
+            } else {
+                s.pending_fs_cmd = "archive_extract"
+                s.pending_fs_arg = s.archive_path.clone()
+                s.pending_fs_arg2 = s.archive_destination.trim().clone()
+                s.status_msg = "Preparing safe extraction..."
+            }
         }
         Msg.SelectEntry { id } => {
             let now = std.perf.now_ns()
@@ -141,6 +211,15 @@ pub fn shell_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds
             s.last_click_ns = now
             s.all_selected = false
             s.selected_id = id
+            match find_entry_ix(s, id) {
+                .Some(ix) => {
+                    if s.archive_path.len() > 0u64 && s.archive_path != s.entries[ix].full_path {
+                        s.archive_path = ""
+                        s.archive_items = []
+                    }
+                }
+                .None => ()
+            }
             if is_dbl {
                 match find_entry_ix(s, id) {
                     .Some(ix) => {
@@ -656,6 +735,10 @@ fn draw_toolbar(s: State, mut v: ui.View<Msg>) {
         }
         v.row("tb_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             v.text("tb_cnt", "${vis_count} items", info_st)
+            if s.fs_mode {
+                gothic_btn(mut v, "tb_find", "Find All", false, s.search.trim().len() == 0u64, Msg.SearchEverywhere)
+                gothic_btn(mut v, "tb_dups", "Duplicates", false, false, Msg.FindDuplicates)
+            }
             gothic_btn(mut v, "tb_grid", "Grid", s.view_mode == ViewMode.Grid, false, Msg.SetView { mode: ViewMode.Grid })
             gothic_btn(mut v, "tb_det", "Details", s.view_mode == ViewMode.Details, false, Msg.SetView { mode: ViewMode.Details })
             gothic_btn(mut v, "tb_insp", "Preview", s.show_inspector, false, Msg.ToggleInspector)
@@ -789,6 +872,8 @@ pub fn shell_draw(s: State, mut v: ui.View<Msg>) {
         v.key(ui.KeyIn.Char { ch: 120u32 }, ui.Mods { ctrl: true }, Msg.CutSelected)
         v.key(ui.KeyIn.Char { ch: 118u32 }, ui.Mods { ctrl: true }, Msg.PasteClipboard)
         v.key(ui.KeyIn.F { n: 2u8 }, ui.Mods {}, Msg.RenameSelected)
+        v.key(ui.KeyIn.F { n: 3u8 }, ui.Mods {}, Msg.SearchEverywhere)
+        v.key(ui.KeyIn.F { n: 4u8 }, ui.Mods {}, Msg.FindDuplicates)
         v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods { ctrl: true }, Msg.SetView { mode: ViewMode.Grid })
         v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods { ctrl: true }, Msg.SetView { mode: ViewMode.Details })
         v.key(ui.KeyIn.Char { ch: 112u32 }, ui.Mods { ctrl: true }, Msg.ToggleInspector)

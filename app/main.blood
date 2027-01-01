@@ -139,6 +139,7 @@ fn load_real_dir(mut s: State, target: str, push_hist: bool) needs { std.sys.Pro
     s.entries = move res.entries
     s.all_selected = false
     s.search = ""
+    s.global_search_active = false
     let vis = visible_entries(s)
     s.selected_id = if vis.len() > 0u64 { s.entries[vis[0]].id } else { 0u64 }
     if push_hist {
@@ -177,13 +178,14 @@ fn process_pending_fs(mut s: State) -> bool needs { std.sys.Process, FsPipe } {
         }
         let id = s.fs_next_operation
         s.fs_next_operation += 1u64
-        let path = if cmd == "mkdir" || cmd == "delete" { arg.clone() } else { "" }
+        let path = if cmd == "mkdir" || cmd == "delete" || cmd == "index" || cmd == "search" || cmd == "duplicates" || cmd == "archive_list" || cmd == "archive_extract" { arg.clone() } else { "" }
         let src = if cmd == "copy" || cmd == "move" || cmd == "rename" { arg.clone() } else { "" }
-        let dst = if cmd == "copy" || cmd == "move" || cmd == "rename" { arg2.clone() } else { "" }
-        if fs_pipe_send_op(s.fs_handle, id, FsPipeRequest { cmd: cmd.clone(), path, src, dst }) {
+        let dst = if cmd == "copy" || cmd == "move" || cmd == "rename" || cmd == "index" || cmd == "archive_extract" { arg2.clone() } else { "" }
+        let query = if cmd == "search" { arg2.clone() } else { "" }
+        if fs_pipe_send_op(s.fs_handle, id, FsPipeRequest { cmd: cmd.clone(), path, src, dst, query }) {
             s.fs_active_operation = id
             s.fs_active_kind = cmd.clone()
-            s.fs_active_detail = if cmd == "mkdir" || cmd == "delete" { arg.clone() } else { "${arg}  →  ${arg2}" }
+            s.fs_active_detail = if cmd == "mkdir" || cmd == "delete" || cmd == "archive_list" { arg.clone() } else if cmd == "index" { "Index ${arg}" } else if cmd == "search" { arg2.clone() } else if cmd == "duplicates" { "Exact duplicate detection" } else { "${arg}  →  ${arg2}" }
             s.fs_waiting_response = true
             s.status_msg = "${cmd} queued in the operation center"
             return true
@@ -271,7 +273,7 @@ fn poll_fs_events(mut s: State) needs { FsPipe, std.sys.Process } {
                 let total = c.u64_or("total_units", 0u64)?
                 let rate = c.u64_or("rate_bps", 0u64)?
                 let pct = if total > 0u64 { std.num.min(done.to_f32() / total.to_f32(), 1.0) } else if phase_s == "completed" { 1.0 } else { 0.0 }
-                let kind = if kind_s == "move" { OpKind.Move } else if kind_s == "rename" { OpKind.Rename } else if kind_s == "delete" || kind_s == "mkdir" { OpKind.Verify } else { OpKind.Copy }
+                let kind = if kind_s == "move" { OpKind.Move } else if kind_s == "rename" { OpKind.Rename } else if kind_s == "extract" { OpKind.Extract } else if kind_s == "archive_list" { OpKind.Archive } else if kind_s == "delete" || kind_s == "mkdir" { OpKind.Verify } else { OpKind.Copy }
                 director_apply_event(mut s.director, OperationEvent {
                     operation_id: op_id, kind, phase: parse_phase(phase_s),
                     completed_units: done, total_units: total, rate_bps: rate,
@@ -279,6 +281,101 @@ fn poll_fs_events(mut s: State) needs { FsPipe, std.sys.Process } {
                     error_code: 0u32,
                 })
                 upsert_operation(mut s, op_id, kind_s, s.fs_active_detail, phase_s, pct)
+            } else if ty == "indexed" {
+                let count = c.u64_or("count", 0u64)?
+                upsert_operation(mut s, s.fs_active_operation, "index", s.fs_active_detail, "completed", 1.0)
+                s.fs_waiting_response = false
+                s.fs_active_operation = 0u64
+                s.fs_active_kind = ""
+                s.fs_active_detail = ""
+                s.pending_fs_cmd = if s.global_search_kind == "duplicates" { "duplicates" } else { "search" }
+                s.pending_fs_arg = s.index_path.clone()
+                s.pending_fs_arg2 = s.global_query.clone()
+                s.status_msg = "Indexed ${count} filesystem entries; searching..."
+            } else if ty == "search_item" {
+                let item = c.field("item")?
+                let name = item.str_or("name", "")?
+                let path = item.str_or("path", "")?
+                let is_dir = item.bool_or("is_dir", false)?
+                let size = item.u64_or("size_bytes", 0u64)?
+                let ext = item.str_or("ext", "")?
+                let modified = "${item.u64_or("modified_unix", 0u64)?}"
+                let (kind, ext_label, is_3d) = classify_ext(is_dir, ext)
+                let id = s.next_id
+                s.next_id += 1u64
+                s.entries.push(Entry {
+                    id,
+                    parent_id: 0u64,
+                    name,
+                    kind,
+                    ext_label,
+                    size_bytes: size,
+                    size_label: if is_dir { "Folder" } else { format_bytes(size) },
+                    meta_label: if is_dir { "Directory" } else { format_bytes(size) },
+                    modified,
+                    target_loc: 0u64,
+                    is_relic_3d: is_3d,
+                    full_path: path,
+                })
+            } else if ty == "archive_entries" {
+                s.archive_items = []
+                let arr = c.field("items")?
+                loop {
+                    match arr.next_elem()? {
+                        .None => break
+                        .Some(item) => s.archive_items.push(item.as_str()?)
+                    }
+                }
+                upsert_operation(mut s, s.fs_active_operation, "archive_list", s.archive_path, "completed", 1.0)
+                s.status_msg = "Archive inspection found ${s.archive_items.len()} entries"
+                s.fs_waiting_response = false
+                s.fs_active_operation = 0u64
+                s.fs_active_kind = ""
+                s.fs_active_detail = ""
+            } else if ty == "duplicate_group" {
+                let arr = c.field("items")?
+                loop {
+                    match arr.next_elem()? {
+                        .None => break
+                        .Some(item) => {
+                            let name = item.str_or("name", "")?
+                            let path = item.str_or("path", "")?
+                            let is_dir = item.bool_or("is_dir", false)?
+                            let size = item.u64_or("size_bytes", 0u64)?
+                            let ext = item.str_or("ext", "")?
+                            let modified = "${item.u64_or("modified_unix", 0u64)?}"
+                            let (kind, ext_label, is_3d) = classify_ext(is_dir, ext)
+                            let id = s.next_id
+                            s.next_id += 1u64
+                            s.entries.push(Entry {
+                                id,
+                                parent_id: 0u64,
+                                name,
+                                kind,
+                                ext_label,
+                                size_bytes: size,
+                                size_label: format_bytes(size),
+                                meta_label: "Exact duplicate file",
+                                modified,
+                                target_loc: 0u64,
+                                is_relic_3d: is_3d,
+                                full_path: path,
+                            })
+                        }
+                    }
+                }
+            } else if ty == "search_complete" || ty == "duplicates_complete" {
+                let count = c.u64_or(if ty == "search_complete" { "count" } else { "groups" }, 0u64)?
+                let rows = s.entries.len()
+                upsert_operation(mut s, s.fs_active_operation, s.fs_active_kind, s.fs_active_detail, "completed", 1.0)
+                s.fs_waiting_response = false
+                s.fs_active_operation = 0u64
+                s.fs_active_kind = ""
+                s.fs_active_detail = ""
+                s.global_search_active = true
+                s.search = ""
+                s.selected_id = if rows > 0u64 { s.entries[0u64].id } else { 0u64 }
+                s.status_msg = if ty == "duplicates_complete" { "Found ${count} exact duplicate groups (${rows} files)" } else { "Search found ${count} matching items" }
             } else if ty == "ok" {
                 let msg = c.str_or("message", "Filesystem operation completed")?
                 let id = s.fs_active_operation
@@ -538,6 +635,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
     state.anim_mode = init_anim
     state.user_home = std.sys.Env.var("USERPROFILE") ?? ""
     state.dl_destination_dir = join_win_path(state.user_home, "Downloads")
+    state.index_path = join_win_path(join_win_path(state.user_home, "AppData\\Local\\Lilith"), "index-v1.jsonl")
     if init_download_dir.len() > 0u64 { state.dl_destination_dir = init_download_dir.clone() }
     state.dl_auto_open_vault = auto_open_download
     state.dl_exit_on_complete = exit_on_download

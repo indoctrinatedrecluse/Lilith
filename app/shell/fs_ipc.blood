@@ -15,6 +15,7 @@ pub struct FsPipeRequest {
     pub path: str
     pub src: str
     pub dst: str
+    pub query: str
 }
 
 pub fn fs_pipe_open(exe: str) -> u64 needs { FsPipe } {
@@ -40,7 +41,7 @@ fn fs_quote(s: str) -> str {
 }
 
 pub fn fs_pipe_send_op(handle: u64, id: u64, req: FsPipeRequest) -> bool needs { FsPipe } {
-    let line = "{\"v\":1,\"id\":${id},\"cmd\":${fs_quote(req.cmd)},\"path\":${fs_quote(req.path)},\"src\":${fs_quote(req.src)},\"dst\":${fs_quote(req.dst)}}"
+    let line = "{\"v\":1,\"id\":${id},\"cmd\":${fs_quote(req.cmd)},\"path\":${fs_quote(req.path)},\"src\":${fs_quote(req.src)},\"dst\":${fs_quote(req.dst)},\"query\":${fs_quote(req.query)}}"
     let b = std.bytes.of_str(line)
     FsPipe.send(handle, b.view_of()) != 0
 }

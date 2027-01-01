@@ -1,0 +1,38 @@
+namespace lilith
+
+test "filesystem operation phases include pause, failure, and cancellation" {
+    assert parse_phase("paused") is OpPhase.Paused
+    assert parse_phase("failed") is OpPhase.Failed
+    assert parse_phase("cancelled") is OpPhase.Cancelled
+    assert parse_phase("completed") is OpPhase.Completed
+}
+
+test "filesystem extension classification recognizes common archive formats" {
+    let (zip_kind, _, _) = classify_ext(false, "zip")
+    let (seven_zip_kind, _, _) = classify_ext(false, "7z")
+    let (tar_kind, _, _) = classify_ext(false, "tar")
+    assert zip_kind is EntryKind.Archive
+    assert seven_zip_kind is EntryKind.Archive
+    assert tar_kind is EntryKind.Archive
+}
+
+test "human-readable byte sizes use stable binary units" {
+    assert format_bytes(0u64) == "0 B"
+    assert format_bytes(1024u64) == "1 KB"
+    assert format_bytes(1048576u64) == "1.0 MB"
+}
+
+test "archive extraction events drive the vampire scene" {
+    let director = DirectorState {}
+    director_apply_event(mut director, OperationEvent {
+        operation_id: 31u64,
+        kind: OpKind.Extract,
+        phase: OpPhase.Running,
+        completed_units: 4u64,
+        total_units: 8u64,
+        rate_bps: 0u64,
+        timestamp_ns: 1u64,
+        error_code: 0u32,
+    })
+    assert director.vampire_target_awaken > 0.5
+}

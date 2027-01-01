@@ -1,12 +1,58 @@
-Lilith_Project_Blueprint_and_POC_Roadmap.docx
+# Local build and packaging output
+/build/
+/out/
+/dist/
+/coverage/
+/target/
+**/target/
+
+# Compiled native artifacts
 *.exe
+*.dll
 *.pdb
+*.ilk
 *.obj
+*.o
+*.a
 *.lib
 *.exp
-*.bmp
-build/
-out/
-target/
-engines/renderer-wgpu/target/
-*.dll
+*.so
+*.dylib
+*.class
+
+# Profiler and test output
+*.profraw
+*.profdata
+*.coverage
+TestResults/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# IDE and editor state
+.vs/
+.idea/
+.vscode/
+*.suo
+*.user
+*.swp
+*~
+
+# Operating system metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+
+# Private source blueprint attachment supplied for this workspace
+Lilith_Project_Blueprint_and_POC_Roadmap.docx
+
+# Local agent/runtime files
+.github/modernize/.runtime/

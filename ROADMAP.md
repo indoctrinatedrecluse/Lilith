@@ -158,11 +158,54 @@ Detailed log: [docs/m5-poc-integration.md](docs/m5-poc-integration.md)
 
 ---
 
+## Post-POC Product Phases
+### M6 - Indexed Search
+
+Detailed log: [docs/m6-indexed-search.md](docs/m6-indexed-search.md)
+
+- [x] Recursively index filesystem metadata into a replace-on-success JSONL snapshot, skipping inaccessible paths and guarding against directory cycles.
+- [x] Add compound `name:`, `path:`, `ext:`, `type:`, and size filters with streamed search results.
+- [x] Find exact duplicates by size prefilter plus streaming SHA-256 verification.
+- [x] Connect The Vault Find All and Duplicates actions to persistent V IPC and the operation ledger.
+- [x] Add V, Blood, and Rust tests plus app-level search integration to `tools/build.ps1`.
+- [ ] Add incremental index refresh after filesystem changes and background watcher-based updates.
+- [ ] Complete root selection, cancellation, and partial-index recovery cases.
+
+## [x] M7 - Archive Coverage (Complete)
+
+Detailed log: [docs/m7-archive-coverage.md](docs/m7-archive-coverage.md)
+
+- [x] Add archive listing and extraction commands to the filesystem engine using Windows libarchive `tar.exe` with literal process arguments.
+- [x] Support ZIP and common tar/compressed-tar formats exposed by libarchive.
+- [x] Reject absolute and parent-traversal entry paths before extraction.
+- [x] Reject links and special file entries; require a new destination and remove partial output when extraction fails.
+- [x] Add archive list/extract integration coverage to the unified smoke workflow.
+- [x] Add a user-facing archive inspector and editable extraction destination flow to the Vault inspector.
+- [x] Route extraction lifecycle events through the operation ledger and Animation Director.
+- [x] Verify the ZIP/TAR/TAR.GZ/TAR.BZ2/TAR.XZ/TAR.ZST format matrix and app-to-engine extraction flow.
+- [ ] Add hostile archive fixtures and interruption/fault recovery checks in M10 hardening.
+
+
+| Milestone | Status | Scope | Exit condition |
+|---|---|---|---|
+| **M6 - Indexed Search** | `[~]` In progress | Persistent full-tree index, rich query filters, incremental refresh, exact duplicate detection. | Index/search/duplicates work against a real tree and are exposed through the app workflow. |
+| **M7 - Archive Coverage** | `[x]` Complete | Inspect/extract ZIP and common tar/compressed-tar formats through the filesystem engine and Vault inspector. | Common-format matrix passes; traversal/link/special-file protections are active and extraction drives the operation/animation model. |
+| **M8 - Plugin Platform** | `[ ]` Planned | Versioned local plugin manifests, capabilities, discovery, and a constrained scripting host. | Plugins can be installed, enabled, permissioned, updated, and removed without compromising the host. |
+| **M9 - Scale and Performance** | `[ ]` Planned | 10k+ item virtualization, indexed incremental updates, profiling, native OLE drag/drop and zero-copy feasibility. | Large trees stay responsive and measured bottlenecks have an implementation plan. |
+| **M10 - Resilience Hardening** | `[ ]` Planned | Durable operation journal, crash-safe downloads/filesystem actions, recovery and repair flows. | Fault injection and restart recovery preserve user data and report operation outcomes. |
+| **M11 - UI Focus** | `[ ]` Planned | Visual system, workspace layout, interaction polish, and accessibility after behavior is hardened. | UI review is based on stable flows and completed capability work. |
+
+`tools/build.ps1` is the local build/test entry point. Run `tools\build.ps1` to build and test,
+`tools\build.ps1 --skip-tests` to build only, or `tools\build.ps1 -run` to build, test, and
+launch the app.
+
+---
+
 ## Deferred Beyond POC
 
 - Torrent / magnet download workflows
 - Browser extensions and media extraction
-- Comprehensive archive-format coverage (beyond basic inspection/extract hooks)
+- Hostile archive fixtures and extraction interruption/fault recovery (M10)
 - Plugin marketplace / scripting ecosystem
 - Full indexing, duplicate detection, and advanced search
 - Enterprise-grade crash/recovery guarantees

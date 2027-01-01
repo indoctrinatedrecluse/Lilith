@@ -191,3 +191,29 @@ fn main() {
         if !handle(req,&transfers,&out) { break; }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_versioned_download_start_request() {
+        let req: Request = serde_json::from_str(
+            r#"{"v":1,"id":17,"cmd":"download_start","url":"http://127.0.0.1/file.bin","path":"C:\\tmp\\file.bin"}"#,
+        )
+        .expect("valid protocol request");
+
+        assert_eq!(req.v, V);
+        assert_eq!(req.id, 17);
+        assert_eq!(req.cmd, "download_start");
+        assert_eq!(req.url, "http://127.0.0.1/file.bin");
+        assert_eq!(req.path, "C:\\tmp\\file.bin");
+    }
+
+    #[test]
+    fn transfer_control_values_are_distinct() {
+        assert_ne!(RUNNING, PAUSED);
+        assert_ne!(RUNNING, CANCELLED);
+        assert_ne!(PAUSED, CANCELLED);
+    }
+}
