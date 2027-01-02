@@ -25,6 +25,7 @@ controls, and idle rendering gates.
 - Decorative crest and progress animation only pulse for real active work. Seeded sample
   operations are queued/paused, so an idle screen does not keep scheduling frames.
 - `--animation full|reduced|instant` selects startup motion intensity.
+- Animation shims (post-M5): in `Full` mode The Rituals keeps the portrait character live while idle (breathing, blinking, head/posture drift) with ~16 ms busy / 33 ms idle render pacing; Vault/Hunt and `Reduced`/`Instant` modes still drop to a static zero-CPU frame after awakening, velocity, and blink settling.
 - `--download-control-after-frame pause|resume|cancel N` schedules a real Rust transfer
   control after frame N for repeatable lifecycle walkthroughs.
 

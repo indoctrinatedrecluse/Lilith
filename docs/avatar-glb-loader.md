@@ -18,15 +18,23 @@ palette. Blood continues to own operation state and the Animation Director. The
 renderer builds local poses for named rig joints from the Director's semantic
 parameters and propagates them hierarchically down the skeleton (parent pose times
 child pose, then times the inverse bind matrix), so children inherit their parents.
-Procedural secondary animation includes breathing spine, neck/head yaw-pitch-roll,
-eyelid blinks, eye gaze saccades, ponytail/back/side/ahoge hair chain waves, ear
-twitches, earring pendulum swing, and a tail wave, blended by awakening. Amplitudes
-are tuned to stay readable in the small in-app portrait card, and the A-pose arms are
-posed down at the sides with a slight forward elbow bend so the portrait reads as a
-relaxed bust instead of a T-pose. Blood's idle gate keeps stepping the Director until
-awakening and eyelids settle (including finishing any in-flight blink) before dropping
-back to a static zero-CPU frame. It falls back to the existing procedural vampire when
-the GLB is missing or invalid.
+Procedural secondary animation includes breathing that deepens from sleep
+(spine/chest, breasts, shoulders, and arms), neck/head yaw-pitch-roll with slow idle
+glances and a drowsy slouch, layered eyelids, eye gaze saccades, facial morph targets,
+ponytail/back/side/ahoge hair chain waves, ear twitches, earring pendulum swing, and a
+tail wave, blended by awakening. Amplitudes are tuned to stay readable in the small
+in-app portrait card, and the A-pose arms are posed down at the sides with a slight
+forward elbow bend so the portrait reads as a relaxed bust instead of a T-pose.
+
+The Blood Animation Director stages Sleep → Stir → Awaken with a critically damped
+spring, staged eyelid and nonlinear crimson eye-glow ramps, slow heavy drowsy blinks
+versus quick awake blinks (with occasional double blinks), and layered idle head/sway
+motion. In `Full` animation mode The Rituals keeps the avatar live at roughly 30 fps
+(about 16 ms cadence while an operation is active, 33 ms while idle) so breathing,
+blinks, and posture drift continue while no operation is running. `Reduced`/`Instant`
+modes and other workspaces still freeze at a static zero-CPU frame once awakening,
+spring velocity, and eyelid/blink settle. It falls back to the existing procedural
+vampire when the GLB is missing or invalid.
 
 ## Tested asset
 
@@ -41,9 +49,12 @@ The renderer frames the avatar as a waist-up 3D portrait and keeps the full skin
 pipeline: the Animation Director still drives semantic parameters (awakening, breathing,
 eyelids/blink, head pitch, sway, eye glow). Eye glow uses the authored
 `DaemonGirl_Eyes_Emissive` map plus an iris mask, so the iris ignites crimson in step
-with the operation progress that raises `vampire_eye_glow`. Eyelid bones, eyes, and
-hair roots are skinned, so later authored clips or facial controls can be added without
-changing the Blood boundary.
+with the operation progress that raises `vampire_eye_glow`. The glow ramps
+nonlinearly from dim embers in Stir to a bright crimson core at Awaken, and the same
+signal lights a crimson halo and cathedral arch wash in the background plus a
+crimson rim/bloom on the figure. Eyelid bones, eyes, and hair roots are skinned, so
+later authored clips or facial controls can be added without changing the Blood
+boundary.
 
 The current 247 MB file contains **zero glTF animation clips**, so no authored clip
 playback is wired. The renderer drives the rig procedurally from named deform bones
@@ -58,8 +69,9 @@ GLB. Its body and head primitives share vertex order and topology with the rigge
 export (positions are in centimeters, matched at ×0.01), so the 53 ARKit-style target
 deltas (`eyeWide*`, `eyeSquint*`, `browInnerUp`, `browOuterUp*`, `mouthSmile*`,
 `jawOpen`, `eyeLook*`, ...) map directly onto the skinned head vertices. The
-Animation Director's awakening state drives a subtle awakening expression (wide
-glowing eyes, lifted brows, faint smile, parted lips, downward gaze while asleep).
+Animation Director's awakening state drives staged facial expressions (wide glowing
+eyes and a faint smile at Awaken, half-lidded strained brows in Stir, brows slightly
+raised and eyes drifting while asleep), along with idle gaze roaming.
 Eyelid closure/blink stays on the bone rig because the eyelash primitive is not
 covered by the morph export. Morph deltas are applied to vertex positions on CPU
 before GPU skinning; no shader changes are needed.

@@ -41,11 +41,11 @@ fn main() {
         let (vertices, joints, animations, morphs) = r.load_avatar(&path).expect("load glTF avatar");
         println!("Avatar: {vertices} vertices, {joints} joints, {animations} animation clips, {morphs} morph targets");
         let t = Instant::now();
-        r.render_vampire(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, &mut buf).expect("render sleeping glTF avatar");
+        r.render_vampire(0.12, 0.6, 0.0, -0.007, 0.0, 0.10, 1.0, &mut buf).expect("render sleeping glTF avatar");
         write_bmp("d:/Projects/Lilith/build/avatar-sleep.bmp", &buf, size, size).unwrap();
-        r.render_vampire(0.55, 1.1, 0.69, -0.033, 0.538, 0.4, 1.7, &mut buf).expect("render stirring glTF avatar");
+        r.render_vampire(0.54, 1.4, 0.455, -0.018, 0.23, 0.39, 2.5, &mut buf).expect("render stirring glTF avatar");
         write_bmp("d:/Projects/Lilith/build/avatar-mid.bmp", &buf, size, size).unwrap();
-        r.render_vampire(0.95, 1.2, 0.95, -0.057, 1.0, 0.6, 2.2, &mut buf).expect("render awake glTF avatar");
+        r.render_vampire(1.0, 2.0, 0.88, -0.06, 1.0, 0.55, 3.4, &mut buf).expect("render awake glTF avatar");
         println!("Skinned avatar sleep+mid+awake renders: {:?}", t.elapsed());
         write_bmp("d:/Projects/Lilith/build/avatar-awake.bmp", &buf, size, size).unwrap();
         return;
@@ -57,12 +57,12 @@ fn main() {
     write_bmp("d:/Projects/Lilith/build/m2-preview-chalice.bmp", &buf, size, size).unwrap();
 
     let tv0 = Instant::now();
-    r.render_vampire(0.0, 0.0, 0.0, 0.0, 0.05, 0.0, 1.0, &mut buf).expect("vampire sleep");
+    r.render_vampire(0.12, 0.6, 0.0, -0.007, 0.0, 0.10, 1.0, &mut buf).expect("vampire sleep");
     println!("Vampire sleep render+readback: {:?}", tv0.elapsed());
     write_bmp("d:/Projects/Lilith/build/m2-preview-vampire-sleep.bmp", &buf, size, size).unwrap();
 
     let tv1 = Instant::now();
-    r.render_vampire(0.95, 1.2, 0.95, -0.05, 1.0, 0.6, 2.2, &mut buf).expect("vampire awake");
+    r.render_vampire(1.0, 2.0, 0.88, -0.06, 1.0, 0.55, 3.4, &mut buf).expect("vampire awake");
     println!("Vampire awake render+readback: {:?}", tv1.elapsed());
     write_bmp("d:/Projects/Lilith/build/m2-preview-vampire-awake.bmp", &buf, size, size).unwrap();
 }

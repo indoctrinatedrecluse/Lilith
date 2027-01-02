@@ -37,15 +37,15 @@ pub struct DirectorState {
     // Vampire awakening scene (driven by active Copy/Move/Extract events)
     pub vampire_target_awaken: f32 = 0.54
     pub vampire_awaken: f32 = 0.54
+    pub vampire_awaken_vel: f32 = 0.0
     pub vampire_breath_phase: f32 = 0.0
-    pub vampire_eyelid: f32 = 0.68
-    pub vampire_head_pitch: f32 = 0.0
-    pub vampire_eye_glow: f32 = 0.45
-    pub vampire_sway: f32 = 0.0
+    pub vampire_eyelid: f32 = 0.455
+    pub vampire_head_pitch: f32 = -0.018
+    pub vampire_eye_glow: f32 = 0.23
+    pub vampire_sway: f32 = 0.39
 
     // Simulation clock for smooth frame-rate-independent integration
     pub elapsed_s: f32 = 0.5
-    pub sim_active: bool = true
 }
 
 fn dir_clamp01(v: f32) -> f32 {
@@ -54,6 +54,66 @@ fn dir_clamp01(v: f32) -> f32 {
 
 fn dir_lerp(cur: f32, target: f32, alpha: f32) -> f32 {
     cur + (target - cur) * dir_clamp01(alpha)
+}
+
+pub fn dir_smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let span = edge1 - edge0
+    if span <= 0.0 {
+        if x >= edge1 { 1.0 } else { 0.0 }
+    } else {
+        let t = dir_clamp01((x - edge0) / span)
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// Eyelid openness curve: sealed in Sleep, heavy-lidded during Stir, open at Awaken.
+pub fn dir_lid_base(awaken: f32) -> f32 {
+    let aw = dir_clamp01(awaken)
+    let early = dir_smoothstep(0.10, 0.62, aw) * 0.45
+    let late = dir_smoothstep(0.48, 0.88, aw) * 0.55
+    dir_clamp01(early + late)
+}
+
+/// Eye emissive ramp: dormant through Sleep, embers during Stir, blazing at Awaken.
+pub fn dir_eye_glow_for(awaken: f32) -> f32 {
+    let aw = dir_clamp01(awaken)
+    let g = dir_clamp01((aw - 0.14) / 0.80)
+    let base = std.f32.pow(g, 1.8)
+    let late = dir_smoothstep(0.62, 1.0, aw)
+    dir_clamp01(base * (0.80 + 0.20 * late))
+}
+
+fn dir_blink_pulse(cyc: f32, start: f32, close_s: f32, hold_s: f32, open_s: f32) -> f32 {
+    let t = cyc - start
+    let raw = if t <= 0.0 {
+        0.0
+    } else if t < close_s {
+        t / close_s
+    } else if t < close_s + hold_s {
+        1.0
+    } else if t < close_s + hold_s + open_s {
+        1.0 - (t - close_s - hold_s) / open_s
+    } else {
+        0.0
+    }
+    dir_smoothstep(0.0, 1.0, raw)
+}
+
+/// Returns (blink amount, closure strength). Drowsy blinks are slower and heavier;
+/// awake blinks are quick with an occasional double blink.
+pub fn dir_blink(awaken: f32, elapsed: f32) -> (f32, f32) {
+    let awake_w = dir_smoothstep(0.42, 0.86, awaken)
+    let dcyc = elapsed - std.f32.floor(elapsed / 6.4) * 6.4
+    let drowsy_blink = dir_blink_pulse(dcyc, 4.7, 0.30, 0.14, 0.56)
+    let wcyc = elapsed - std.f32.floor(elapsed / 4.9) * 4.9
+    let wake_blink = dir_blink_pulse(wcyc, 3.55, 0.075, 0.035, 0.17)
+    let dbl = elapsed - std.f32.floor(elapsed / 11.7) * 11.7
+    let double_blink = dir_blink_pulse(dbl, 8.85, 0.065, 0.03, 0.15)
+        + dir_blink_pulse(dbl, 9.27, 0.07, 0.035, 0.18)
+    let awake_blink = std.num.max(wake_blink, double_blink * 0.85)
+    let amount = dir_clamp01(std.num.max(drowsy_blink, awake_blink * awake_w))
+    let strength = 0.96 - 0.10 * awake_w
+    (amount, strength)
 }
 
 /// Applies a normalized semantic operation event to the Animation Director targets.
@@ -117,22 +177,46 @@ pub fn director_step(mut d: DirectorState, dt_s: f32, dl_running: bool, ritual_r
         d.chalice_glow = dir_lerp(d.chalice_glow, 0.0, 1.0 - std.f32.exp(-dt * 2.2))
     }
 
-    // Smooth vampire awakening rig: breathing, eyelids, posture lift, eye emissive ramp, hair sway
-    let k_awk = 1.0 - std.f32.exp(-dt * 2.4)
-    d.vampire_awaken = dir_lerp(d.vampire_awaken, d.vampire_target_awaken, k_awk)
-    let breath_rate = if ritual_running { 1.35 + d.vampire_awaken * 0.9 } else { 0.72 }
-    d.vampire_breath_phase += dt * breath_rate
+    // Awakening moves as a critically damped spring so Sleep -> Stir -> Awaken
+    // carries momentum and eases into each pose instead of snapping between them.
+    let omega = 2.8
+    let x = d.vampire_awaken - d.vampire_target_awaken
+    let k = d.vampire_awaken_vel + omega * x
+    let odt = omega * dt
+    let exp_decay = 1.0 / (1.0 + odt + 0.48 * odt * odt + 0.235 * odt * odt * odt)
+    d.vampire_awaken = dir_clamp01(d.vampire_target_awaken + (x + k * dt) * exp_decay)
+    d.vampire_awaken_vel = (d.vampire_awaken_vel - omega * k * dt) * exp_decay
 
-    // Eyelids stay sealed near 0.0, flutter mid-awakening, open wide above 0.65
-    let raw_lid = dir_clamp01((d.vampire_awaken - 0.12) / 0.62)
-    // Occasional natural blink when awake
-    let blink_cycle = d.elapsed_s - std.f32.floor(d.elapsed_s / 5.4) * 5.4
-    let blink = if d.vampire_awaken > 0.5 && blink_cycle > 5.15 { 0.2 } else { 1.0 }
-    d.vampire_eyelid = dir_lerp(d.vampire_eyelid, raw_lid * blink, 1.0 - std.f32.exp(-dt * 9.0))
+    let aw = d.vampire_awaken
+    // Stir is a restless middle state: half-lidded, heavier breathing, small twitches.
+    let stir = dir_smoothstep(0.16, 0.46, aw) * (1.0 - dir_smoothstep(0.60, 0.88, aw))
 
-    // Head lifts slightly past neutral as awakening approaches 1.0
-    d.vampire_head_pitch = -0.06 * d.vampire_awaken
-    // Eye emissive ignites dramatically once eyelids part
-    d.vampire_eye_glow = dir_clamp01((d.vampire_awaken - 0.20) / 0.65)
-    d.vampire_sway = std.f32.sin(d.elapsed_s * 1.4) * (0.25 + d.vampire_awaken * 0.75)
+    // Breathing deepens and quickens from sleep through stir to awake, with a little ritual urgency.
+    let breath_rate = 0.95 + aw * 0.50 + stir * 0.30
+    let ritual_boost = if ritual_running { 0.35 } else { 0.0 }
+    d.vampire_breath_phase += dt * (breath_rate + ritual_boost)
+
+    // Eyelids: sealed in Sleep, flutter/half-open in Stir, wide awake at 0.88,
+    // with slow heavy drowsy blinks or quick awake blinks (occasionally double).
+    let lid_base = dir_lid_base(aw)
+    let (blink_amt, blink_strength) = dir_blink(aw, d.elapsed_s)
+    let lid_target = lid_base * (1.0 - blink_amt * blink_strength)
+    let k_lid = if blink_amt > 0.02 { 18.0 } else if lid_target > d.vampire_eyelid { 6.0 } else { 4.0 }
+    d.vampire_eyelid = dir_lerp(d.vampire_eyelid, lid_target, 1.0 - std.f32.exp(-dt * k_lid))
+
+    // Layered slow idle: head nods and drifts, restless micro-motion while stirring.
+    let t = d.elapsed_s
+    let idle_w = 0.25 + 0.75 * aw
+    let slow_pitch = ((t * 0.43 + 0.6).sin() * 0.55 + (t * 0.79 + 1.9).sin() * 0.45) * 0.030 * idle_w
+    let stir_pitch = stir * (t * 2.3 + 0.4).sin() * 0.014
+    d.vampire_head_pitch = -0.06 * aw + slow_pitch + stir_pitch
+
+    // Eye emissive ignites nonlinearly once eyelids part.
+    d.vampire_eye_glow = dir_eye_glow_for(aw)
+
+    // Sway blends three incommensurate slow waves plus a faster stir tremor.
+    let s1 = (t * 0.37).sin() * 0.58
+    let s2 = (t * 0.71 + 1.3).sin() * 0.30
+    let s3 = (t * 0.23 + 4.2).sin() * 0.22
+    d.vampire_sway = (s1 + s2 + s3) * idle_w + stir * (t * 2.1 + 0.9).sin() * 0.28
 }

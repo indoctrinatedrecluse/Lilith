@@ -203,6 +203,7 @@ pub struct State {
     pub sim_download_active: bool = false
     pub last_raster_us: u64 = 0u64
     pub last_vampire_us: u64 = 0u64
+    pub last_vampire_render_ns: u64 = 0u64
     pub last_upload_us: u64 = 0u64
     pub frames: u64 = 0u64
     pub next_id: u64 = 500u64

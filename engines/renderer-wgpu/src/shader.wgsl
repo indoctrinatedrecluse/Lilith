@@ -46,21 +46,40 @@ fn bg_vs(@builtin(vertex_index) vid: u32) -> BgOut {
 fn bg_fs(inp: BgOut) -> @location(0) vec4<f32> {
     let centered = inp.uv * 2.0 - vec2<f32>(1.0, 1.0);
     let d2 = dot(centered, centered);
+    let radius = length(centered);
     let t = u.cam_pos.w;
     let flicker = 0.93 + 0.07 * sin(t * 7.3) * sin(t * 3.1 + 1.2);
     let glow = clamp(1.0 - d2 * 0.85, 0.0, 1.0);
-    let halo = pow(clamp(1.0 - abs(length(centered) - 0.54) * 3.8, 0.0, 1.0), 2.0);
+    let halo = pow(clamp(1.0 - abs(radius - 0.54) * 3.8, 0.0, 1.0), 2.0);
     let mode = u.params_a.w;
 
     // True linear dark obsidian-cathedral backdrop
-    var base = vec3<f32>(0.0025, 0.0012, 0.0020);
+    let base = vec3<f32>(0.0025, 0.0012, 0.0020);
     var core_col = vec3<f32>(0.075, 0.004, 0.008);
+    var halo_col = vec3<f32>(0.08, 0.042, 0.012);
+    var aura = vec3<f32>(0.0);
+    var arch_tint = 0.0;
+    var bg_flicker = flicker;
     if (mode > 0.5) {
-        let awk = u.params_a.x;
-        let sleep_col = vec3<f32>(0.008, 0.012, 0.032);
-        let wake_col = vec3<f32>(0.095, 0.005, 0.010);
-        core_col = mix(sleep_col, wake_col, awk);
-        base = vec3<f32>(0.0018, 0.0014, 0.0028);
+        let awk = clamp(u.params_a.x, 0.0, 1.0);
+        let eg = clamp(u.params_a.z, 0.0, 1.0);
+        let wake = smoothstep(0.16, 0.94, awk);
+        let ember = pow(eg, 1.6);
+        let blaze = pow(eg, 3.2);
+        let pulse = 0.86 + 0.14 * sin(t * 2.2) * smoothstep(0.12, 0.90, eg);
+        let sleep_col = vec3<f32>(0.008, 0.013, 0.034);
+        let wake_col = vec3<f32>(0.075, 0.0035, 0.009);
+        // Crimson darkness blooms with the eyes: embers at Stir, a blazing aura at Awaken.
+        core_col = mix(sleep_col, wake_col, wake) * (1.0 + ember * 0.8 + blaze * 2.0)
+            + vec3<f32>(0.07, 0.003, 0.008) * (ember * 0.45 + blaze * 1.2);
+        // Wide crimson halo behind the figure.
+        let aura_ring = pow(clamp(1.0 - abs(radius - 0.40) * 2.2, 0.0, 1.0), 2.0);
+        let ring = aura_ring * (0.35 + 0.65 * wake);
+        aura += vec3<f32>(0.06, 0.0025, 0.006) * ring * (ember * 0.45 + blaze * 1.15) * pulse;
+        aura += vec3<f32>(0.10, 0.003, 0.008) * pow(glow, 1.5) * (ember * 0.08 + blaze * 0.22) * pulse;
+        halo_col = mix(vec3<f32>(0.08, 0.042, 0.012), vec3<f32>(0.28, 0.008, 0.018), wake * 0.40 + ember * 0.60);
+        arch_tint = wake * 0.35 + ember * 0.65;
+        bg_flicker = mix(flicker, pulse, 0.65);
     }
 
     // Subtle pointed gothic cathedral arch rib lighting behind the relic
@@ -69,10 +88,13 @@ fn bg_fs(inp: BgOut) -> @location(0) vec4<f32> {
     let arch_glow = smoothstep(0.055, 0.0, abs(centered.y + 0.14 - arch_y)) * (1.0 - smoothstep(0.55, 0.88, ax));
 
     let comp_flash = u.params_a.z * (1.0 - mode);
+    let dither = fract(sin(dot(inp.uv, vec2<f32>(12.9898, 78.233))) * 43758.5453) - 0.5;
     let col = base
-        + core_col * (glow * glow * flicker)
-        + vec3<f32>(0.08, 0.042, 0.012) * (halo * 0.25 + arch_glow * 0.35)
-        + vec3<f32>(0.24, 0.12, 0.03) * (comp_flash * glow * 0.55);
+        + core_col * (glow * glow * bg_flicker)
+        + halo_col * (halo * (0.25 + 0.45 * arch_tint) + arch_glow * 0.35 * (0.65 + 0.55 * arch_tint))
+        + aura
+        + vec3<f32>(0.24, 0.12, 0.03) * (comp_flash * glow * 0.55)
+        + vec3<f32>(dither * 0.004);
     return vec4<f32>(col, 1.0);
 }
 
@@ -166,7 +188,14 @@ fn mesh_fs(inp: VsOut) -> @location(0) vec4<f32> {
         let luma = dot(tex.rgb, vec3<f32>(0.299, 0.587, 0.114));
         let iris = 1.0 - smoothstep(0.08, 0.42, luma);
         let eye_glow = clamp(u.params_a.z, 0.0, 1.0);
-        emissive = vec3<f32>(4.2, 0.05, 0.09) * (iris * 0.85 + tex.a * 2.2) * eye_glow;
+        let ember = eye_glow * eye_glow;
+        let blazing = ember * eye_glow;
+        let pulse = 0.86 + 0.14 * sin(t * 3.8) * smoothstep(0.30, 0.95, eye_glow);
+        let ramp = ember * (0.25 + 0.75 * eye_glow);
+        let mask = iris * 0.85 + tex.a * 2.2;
+        emissive = vec3<f32>(2.7, 0.022, 0.050) * mask * ramp * pulse
+            + vec3<f32>(1.2, 0.22, 0.10) * (tex.a * 0.8 + iris * 0.35) * blazing
+                * (0.72 + 0.28 * sin(t * 7.1)) * smoothstep(0.55, 1.0, eye_glow);
         spec_pow = 64.0;
         spec_strength = 0.9;
     } else if (mat >= 8.5) {
@@ -235,13 +264,15 @@ fn mesh_fs(inp: VsOut) -> @location(0) vec4<f32> {
         emissive = vec3<f32>(0.045, 0.004, 0.008) * (fresnel * (0.25 + 0.95 * u.params_a.x));
     } else if (mat < 5.5) {
         // 5: Vampire glowing crimson -> molten amber eye slit/iris
-        let eg = u.params_a.z;
-        let pulse = 0.88 + 0.12 * sin(t * 5.2);
+        let eg = clamp(u.params_a.z, 0.0, 1.0);
+        let ember = eg * eg;
+        let blazing = ember * eg;
+        let pulse = 0.86 + 0.14 * sin(t * 5.2);
         albedo = vec3<f32>(0.65, 0.015, 0.02);
         spec_pow = 128.0;
         spec_strength = 2.4;
-        let core = vec3<f32>(1.0, 0.04, 0.02) * (eg * pulse * 2.1);
-        let amber = vec3<f32>(1.0, 0.45, 0.04) * (pow(eg, 2.2) * 0.95);
+        let core = vec3<f32>(1.0, 0.04, 0.02) * (ember * (0.25 + 0.75 * eg) * pulse * 2.2);
+        let amber = vec3<f32>(1.0, 0.45, 0.04) * (blazing * pulse * 1.1);
         emissive = vec3<f32>(0.03, 0.001, 0.002) + core + amber;
     } else if (mat < 6.5) {
         // 6: Golden candle ember mote / completion flourish halo
@@ -272,5 +303,10 @@ fn mesh_fs(inp: VsOut) -> @location(0) vec4<f32> {
 
     var color = ambient + diffuse + specular + rim + emissive;
     color = color / (vec3<f32>(1.0) + color * 0.55);
+    if (u.params_a.w > 0.5) {
+        let eg = clamp(u.params_a.z, 0.0, 1.0);
+        let bloom = pow(eg, 2.6);
+        color += vec3<f32>(0.07, 0.003, 0.009) * bloom * (0.25 + fresnel * 1.1);
+    }
     return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

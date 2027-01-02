@@ -86,6 +86,7 @@ Detailed log: [docs/m2-living-relics.md](docs/m2-living-relics.md)
 - [x] Add a GPU-skinned glTF/GLB avatar loader with embedded and external 4K base-color maps, mipmapped alpha-tested hair, waist-up portrait framing, and the procedural scene as fallback.
 - [x] Load the DaemonGirl facial-expression GLB (53 ARKit-style morph targets matched vertex-for-vertex) and drive an awakening expression from the Animation Director.
 - [x] Add hierarchical procedural rig animation driven by Animation Director signals: breathing spine, neck/head, eyelids, gaze saccades, hair/ponytail chains, ears, earrings, and tail.
+- [x] Add continuous Sleep → Stir → Awaken behaviour (critically damped spring, staged eyelids, nonlinear crimson eye glow plus crimson backdrop aura/rim), sleeping chest/shoulder breathing, and live idle variation (drowsy/awake blinks, head glances, posture drift) at ~30 fps idle pacing in The Rituals.
 - [ ] Load authored animation clips once the supplied GLB includes exported glTF animation tracks (the current file reports zero clips).
 
 ---

@@ -120,17 +120,19 @@ fn wants_chalice_live(s: State) -> bool {
 fn vampire_settling(d: DirectorState) -> bool {
     let settling = if d.vampire_target_awaken > d.vampire_awaken { d.vampire_target_awaken - d.vampire_awaken > 0.002 } else { d.vampire_awaken - d.vampire_target_awaken > 0.002 }
     if settling { return true }
-    let raw_lid = dir_clamp01((d.vampire_awaken - 0.12) / 0.62)
-    let lid_diff = if d.vampire_eyelid > raw_lid { d.vampire_eyelid - raw_lid } else { raw_lid - d.vampire_eyelid }
+    let vel = if d.vampire_awaken_vel < 0.0 { 0.0 - d.vampire_awaken_vel } else { d.vampire_awaken_vel }
+    if vel > 0.002 { return true }
+    let lid_base = dir_lid_base(d.vampire_awaken)
+    let lid_diff = if d.vampire_eyelid > lid_base { d.vampire_eyelid - lid_base } else { lid_base - d.vampire_eyelid }
     if lid_diff > 0.01 { return true }
-    let blink_cycle = d.elapsed_s - std.f32.floor(d.elapsed_s / 5.4) * 5.4
-    d.vampire_awaken > 0.5 && blink_cycle > 5.15
+    let (blink_amt, _) = dir_blink(d.vampire_awaken, d.elapsed_s)
+    blink_amt > 0.015
 }
 
 fn wants_vampire_live(s: State) -> bool {
     if s.anim_mode != AnimIntensity.Full { return false }
+    if s.workspace == Workspace.Rituals { return true }
     let active = s.fs_waiting_response || vampire_settling(s.director)
-    if s.workspace == Workspace.Rituals { return active }
     if s.workspace == Workspace.Vault && s.show_inspector {
         return active && (s.selected_id == 109u64 || s.selected_id == 130u64 || s.selected_id == 131u64)
     }
@@ -697,8 +699,9 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
         let lv = (init_awaken.to_f32()) / 100.0
         state.director.vampire_target_awaken = lv
         state.director.vampire_awaken = lv
-        state.director.vampire_eyelid = dir_clamp01((lv - 0.12) / 0.62)
-        state.director.vampire_eye_glow = dir_clamp01((lv - 0.20) / 0.65)
+        state.director.vampire_awaken_vel = 0.0
+        state.director.vampire_eyelid = dir_lid_base(lv)
+        state.director.vampire_eye_glow = dir_eye_glow_for(lv)
         state.director.vampire_head_pitch = -0.06 * lv
     }
     if init_fill >= 0 {
@@ -721,6 +724,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
         let _ = sh.upload_external(slot_vp, vp_px.view_of(), TEX_W, TEX_H, ui.PixelOrder.Bgra8)
     }
     state.last_upload_us = (std.perf.now_ns() - up0) / 1000u64
+    state.last_vampire_render_ns = std.perf.now_ns()
     state.frames = 1u64
 
     let w = ui.Scene.open<Msg>(512, WIN_W.to_f32(), WIN_H.to_f32())
@@ -791,7 +795,8 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
         let rit_running = state.fs_waiting_response && (state.fs_active_kind == "copy" || state.fs_active_kind == "move")
         let ch_settling = if state.director.chalice_target_fill > state.director.chalice_fill { state.director.chalice_target_fill - state.director.chalice_fill > 0.002 } else { state.director.chalice_fill - state.director.chalice_target_fill > 0.002 }
         let vp_settling = vampire_settling(state.director)
-        if dl_running || rit_running || ch_settling || vp_settling || state.director.chalice_complete_hold > 0.0 {
+        let vp_idle_alive = state.anim_mode == AnimIntensity.Full && state.workspace == Workspace.Rituals
+        if dl_running || rit_running || ch_settling || vp_settling || vp_idle_alive || state.director.chalice_complete_hold > 0.0 {
             director_step(mut state.director, dt_s, dl_running, rit_running)
         }
 
@@ -832,7 +837,10 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
 
         let ch_live = wants_chalice_live(state)
         let vp_live = wants_vampire_live(state)
-        if ch_live || vp_live {
+        let vp_busy = state.fs_waiting_response || vp_settling
+        let vp_interval_ns = if vp_busy { 16000000u64 } else { 33000000u64 }
+        let vp_due = state.last_vampire_render_ns == 0u64 || now_ns - state.last_vampire_render_ns >= vp_interval_ns
+        if ch_live || (vp_live && vp_due) {
             if ch_live {
                 state.last_raster_us = render_chalice_frame(r3d_h, state.director, mut ch_px, mut zbuf)
                 if has_ext {
@@ -841,13 +849,14 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
                     state.last_upload_us = (std.perf.now_ns() - ut0) / 1000u64
                 }
             }
-            if vp_live {
+            if vp_live && vp_due {
                 state.last_vampire_us = render_vampire_frame(r3d_h, state.director, mut vp_px)
                 if has_ext {
                     let ut0 = std.perf.now_ns()
                     let _ = sh.upload_external(slot_vp, vp_px.view_of(), TEX_W, TEX_H, ui.PixelOrder.Bgra8)
                     state.last_upload_us = (std.perf.now_ns() - ut0) / 1000u64
                 }
+                state.last_vampire_render_ns = now_ns
             }
             w.invalidate()
         }

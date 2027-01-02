@@ -36,3 +36,39 @@ test "archive extraction events drive the vampire scene" {
     })
     assert director.vampire_target_awaken > 0.5
 }
+
+test "eyelid and eye glow curves stage sleep, stir, and awaken" {
+    assert dir_lid_base(0.12) < 0.02
+    let mid_lid = dir_lid_base(0.54)
+    assert mid_lid > 0.35 && mid_lid < 0.55
+    assert dir_lid_base(1.0) > 0.85
+    let mid_glow = dir_eye_glow_for(0.54)
+    assert mid_glow > 0.15 && mid_glow < 0.35
+    assert dir_eye_glow_for(1.0) > 0.99
+}
+
+test "awakening spring reaches awaken smoothly without overshoot" {
+    let director = DirectorState {
+        vampire_target_awaken: 1.0,
+        vampire_awaken: 0.12,
+        vampire_awaken_vel: 0.0,
+        vampire_eyelid: 0.0,
+        vampire_eye_glow: 0.0,
+    }
+    for _i in 0u64..120u64 {
+        director_step(mut director, 0.0167, false, false)
+        assert director.vampire_awaken >= 0.0 && director.vampire_awaken <= 1.0
+    }
+    assert director.vampire_awaken > 0.9
+    assert director.vampire_eye_glow > 0.9
+    assert director.vampire_eyelid > 0.8
+}
+
+test "drowsy and awake blinks occur on distinct schedules" {
+    let (stir_blink, _) = dir_blink(0.54, 4.95)
+    assert stir_blink > 0.5
+    let (awake_blink, _) = dir_blink(1.0, 3.64)
+    assert awake_blink > 0.5
+    let (awake_open, _) = dir_blink(1.0, 2.0)
+    assert awake_open < 0.01
+}

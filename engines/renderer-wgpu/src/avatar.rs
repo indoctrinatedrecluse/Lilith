@@ -537,27 +537,52 @@ impl AvatarModel {
 
     /// Drives facial morph targets for the awakening expression. Eyelids stay on the
     /// bone rig so the lashes (not covered by the morph export) close with them.
-    pub fn pose_face(&mut self, awaken: f32, breath: f32, eyelid: f32, sway: f32) {
+    pub fn pose_face(&mut self, awaken: f32, breath: f32, eyelid: f32, sway: f32, time_s: f32) {
         let Some(m) = self.morphs.as_ref() else { return };
         let awk = awaken.clamp(0.0, 1.0);
-        let t = ((awk - 0.35) / 0.55).clamp(0.0, 1.0);
-        let wake = t * t * (3.0 - 2.0 * t);
+        let lid = eyelid.clamp(0.0, 1.0);
+        let wake = smoothstep(0.30, 0.88, awk);
+        let drowsy = 1.0 - wake;
+        let stir = smoothstep(0.16, 0.46, awk) * (1.0 - smoothstep(0.60, 0.88, awk));
         let pulse = 0.5 + 0.5 * (breath * 0.5).sin();
+
+        // Eyes roam during idle: tiny saccades while drowsy, wider glances when awake.
+        let gaze_gain = (0.25 + 0.75 * awk) * (0.20 + 0.80 * lid);
+        let gaze_x = ((time_s * 0.23 + 0.7).sin() * 0.55
+            + (time_s * 0.41 + 2.0).sin() * 0.30
+            + sway * 0.35)
+            * gaze_gain;
+        let gaze_y = ((time_s * 0.19 + 1.2).sin() * 0.60 + (time_s * 0.47 + 0.3).sin() * 0.25) * gaze_gain;
+        let look_left = gaze_x.max(0.0);
+        let look_right = (-gaze_x).max(0.0);
+        let look_up = gaze_y.max(0.0);
+        let look_down = (-gaze_y).max(0.0);
+
         let named = [
-            ("eyeWideLeft", 0.22 * wake),
-            ("eyeWideRight", 0.22 * wake),
-            ("eyeSquintLeft", 0.10 * wake),
-            ("eyeSquintRight", 0.10 * wake),
-            ("browInnerUp", 0.30 * wake),
-            ("browOuterUpLeft", 0.10 * wake),
-            ("browOuterUpRight", 0.10 * wake),
+            ("eyeWideLeft", 0.24 * wake),
+            ("eyeWideRight", 0.24 * wake),
+            ("eyeSquintLeft", 0.10 * wake + 0.12 * stir),
+            ("eyeSquintRight", 0.10 * wake + 0.12 * stir),
+            ("browInnerUp", 0.08 * drowsy + 0.26 * wake),
+            ("browOuterUpLeft", 0.08 * wake),
+            ("browOuterUpRight", 0.08 * wake),
+            ("browDownLeft", 0.17 * stir),
+            ("browDownRight", 0.17 * stir),
             ("mouthSmileLeft", 0.26 * wake),
             ("mouthSmileRight", 0.26 * wake),
-            ("jawOpen", (0.05 + 0.025 * pulse) * awk),
-            ("eyeLookDownLeft", 0.10 * (1.0 - eyelid.clamp(0.0, 1.0))),
-            ("eyeLookDownRight", 0.10 * (1.0 - eyelid.clamp(0.0, 1.0))),
-            ("eyeLookInLeft", 0.06 * sway.abs()),
-            ("eyeLookOutRight", 0.06 * sway.abs()),
+            ("mouthFrownLeft", 0.06 * drowsy + 0.08 * stir),
+            ("mouthFrownRight", 0.06 * drowsy + 0.08 * stir),
+            ("mouthPressLeft", 0.09 * stir),
+            ("mouthPressRight", 0.09 * stir),
+            ("jawOpen", (0.030 + 0.028 * pulse) * awk),
+            ("eyeLookDownLeft", 0.12 * (1.0 - lid) + 0.45 * look_down),
+            ("eyeLookDownRight", 0.12 * (1.0 - lid) + 0.45 * look_down),
+            ("eyeLookUpLeft", 0.42 * look_up),
+            ("eyeLookUpRight", 0.42 * look_up),
+            ("eyeLookOutLeft", 0.48 * look_left),
+            ("eyeLookInRight", 0.48 * look_left),
+            ("eyeLookInLeft", 0.48 * look_right),
+            ("eyeLookOutRight", 0.48 * look_right),
         ];
         let active: Vec<(usize, f32)> = named
             .iter()
@@ -596,11 +621,33 @@ impl AvatarModel {
         let awake = awaken.clamp(0.0, 1.0);
         let lid = eyelid.clamp(0.0, 1.0);
         let breath_sin = breath.sin();
-        let breathing = (breath_sin * 0.010).clamp(-0.010, 0.010);
-        let motion = 0.3 + 0.7 * awake;
-        let head = (head_pitch + sway * 0.055).clamp(-0.15, 0.15) * awake;
-        let head_yaw = (sway * 0.06 + (time_s * 0.63 + 0.4).sin() * 0.018) * awake;
-        let head_roll = (sway * 0.038 + (time_s * 0.9 + 1.3).sin() * 0.014) * awake;
+        let breath_gain = 0.88 + 0.24 * awake + 0.30 * smoothstep(0.16, 0.46, awake) * (1.0 - smoothstep(0.60, 0.88, awake));
+        let breath_y = breath_sin * 0.013 * breath_gain;
+        let posture = smoothstep(0.30, 0.92, awake);
+        let drowsy = 1.0 - posture;
+        let stir = smoothstep(0.16, 0.46, awake) * (1.0 - smoothstep(0.60, 0.88, awake));
+        let motion = (0.30 + 0.70 * awake + 0.20 * stir).min(1.15);
+        let idle = 0.35 + 0.65 * awake;
+
+        // Layered head/neck idle: slow looks, drowsy bow, restless stir twitches.
+        let head = (head_pitch
+            + drowsy * 0.085
+            + sway * 0.035
+            + (time_s * 0.41 + 0.8).sin() * 0.014 * idle
+            + stir * (time_s * 2.1).sin() * 0.011)
+            .clamp(-0.25, 0.25);
+        let head_yaw = (sway * 0.075 + (time_s * 0.31 + 0.4).sin() * 0.020 + (time_s * 0.57 + 2.2).sin() * 0.010)
+            * idle
+            + stir * (time_s * 1.9 + 0.7).sin() * 0.016;
+        let head_roll = (sway * 0.045 + (time_s * 0.27 + 1.3).sin() * 0.016 + (time_s * 0.49 + 0.2).sin() * 0.009)
+            * idle
+            + drowsy * 0.070
+            + stir * (time_s * 1.4 + 1.1).sin() * 0.018;
+        // Slow weight shift through the spine keeps the posture alive while idle.
+        let posture_lean = ((time_s * 0.21 + 0.6).sin() * 0.55 + (time_s * 0.13 + 2.1).sin() * 0.30) * 0.016
+            * (0.35 + 0.65 * awake)
+            + stir * (time_s * 1.7 + 0.2).sin() * 0.011;
+        let slouch = drowsy * 0.030;
         let upper_lid = (1.0 - lid) * 0.34;
         let lower_lid = -(1.0 - lid) * 0.07;
         let mut shoulder_l = Vec3::ZERO;
@@ -625,14 +672,36 @@ impl AvatarModel {
             let lower = name.to_ascii_lowercase();
             let mut pose = Mat4::IDENTITY;
             if matches!(lower.as_str(), "spine_01.x" | "spine_01" | "spine_02.x" | "spine_02" | "spine_03.x" | "spine_03") {
-                pose = Mat4::from_translation(Vec3::new(0.0, breathing, 0.0));
-                if lower.starts_with("spine_02") {
-                    pose = pose * pivot_rot(i, Mat4::from_rotation_x(breath_sin * 0.018));
-                } else if lower.starts_with("spine_03") {
-                    pose = pose * pivot_rot(i, Mat4::from_rotation_x(breath_sin * 0.026));
-                }
+                // Distribute chest rise along the spine and roll the ribcage with each breath.
+                let (frac_y, chest_pitch, curl, lean) = if lower.starts_with("spine_01") {
+                    (0.30, 0.010, slouch * 0.40, posture_lean)
+                } else if lower.starts_with("spine_02") {
+                    (0.32, 0.020, slouch * 0.60, posture_lean * 0.75)
+                } else {
+                    (0.38, 0.032, 0.0, 0.0)
+                };
+                pose = Mat4::from_translation(Vec3::new(0.0, breath_y * frac_y, 0.0))
+                    * pivot_rot(
+                        i,
+                        Mat4::from_rotation_z(lean)
+                            * Mat4::from_rotation_y(lean * 0.45)
+                            * Mat4::from_rotation_x(curl + breath_sin * chest_pitch * breath_gain),
+                    );
             } else if lower == "breast_l" || lower == "breast_r" {
-                pose = pivot_rot(i, Mat4::from_rotation_x(-breath_sin * 0.026));
+                let side = if lower.ends_with("_l") { 1.0 } else { -1.0 };
+                pose = pivot_rot(
+                    i,
+                    Mat4::from_rotation_x(-breath_sin * 0.040 * breath_gain)
+                        * Mat4::from_rotation_z(side * breath_sin * 0.012 * breath_gain),
+                );
+            } else if lower == "shoulder.l" || lower == "shoulder.r" {
+                let side = if lower.ends_with(".l") { 1.0 } else { -1.0 };
+                let lift = breath_sin * 0.030 * breath_gain;
+                pose = pivot_rot(
+                    i,
+                    Mat4::from_rotation_z(side * lift)
+                        * Mat4::from_rotation_x(slouch * 0.35 + (time_s * 0.23 + side * 0.7).sin() * 0.004 * awake),
+                );
             } else if lower == "neck.x" {
                 pose = pivot_rot(
                     i,
@@ -659,8 +728,11 @@ impl AvatarModel {
                         * Mat4::from_rotation_x((time_s * 0.9 + 0.5).sin() * 0.016 * motion),
                 );
             } else if lower.starts_with("eye_l") || lower.starts_with("eye_r") {
-                let gazey = -head_yaw * 0.35 + (time_s * 0.85 + 0.3).sin() * 0.055 * awake + sway * 0.02;
-                let gazex = (time_s * 0.6 + 1.1).sin() * 0.028 * awake;
+                let gazey = -head_yaw * 0.30
+                    + ((time_s * 0.43 + 0.3).sin() * 0.055 + (time_s * 0.17 + 1.2).sin() * 0.045) * awake
+                    + sway * 0.02;
+                let gazex = ((time_s * 0.47 + 1.1).sin() * 0.028 + (time_s * 0.83 + 0.2).sin() * 0.014) * awake
+                    + stir * (time_s * 1.5).sin() * 0.02;
                 pose = pivot_rot(i, Mat4::from_rotation_y(gazey) * Mat4::from_rotation_x(gazex));
             } else if lower.starts_with("ear_1.") || lower.starts_with("ear_2.") {
                 let side = if lower.ends_with(".l") { 1.0 } else { -1.0 };
@@ -717,13 +789,13 @@ impl AvatarModel {
         // Rest-pose the A-pose arms down at the sides with a slight forward elbow bend.
         // The arm deform bones are not parent-chained in this export, so the whole arm
         // chain gets one rigid shoulder transform and distal bones add the elbow bend.
-        let arm_lower = 0.56 + breath_sin * 0.012 + sway * 0.008;
-        let elbow_bend = -0.12;
+        let arm_lower = 0.56 - breath_sin * 0.015 * breath_gain + sway * 0.006 + drowsy * 0.020;
+        let elbow_bend = -0.12 - stir * 0.030 + drowsy * 0.020 + breath_sin * 0.006 * breath_gain;
         for (i, name) in self.joint_names.iter().enumerate() {
             let lower = name.to_ascii_lowercase();
             let Some((side, distal)) = arm_bone_group(&lower) else { continue };
             let pivot = if side > 0.0 { shoulder_l } else { shoulder_r };
-            let mut m = Mat4::from_translation(Vec3::new(0.0, breathing, 0.0))
+            let mut m = Mat4::from_translation(Vec3::new(0.0, breath_y * 0.95, 0.0))
                 * Mat4::from_translation(pivot)
                 * Mat4::from_rotation_z(-side * arm_lower)
                 * Mat4::from_translation(-pivot);
@@ -739,6 +811,15 @@ impl AvatarModel {
         }
         result
     }
+}
+
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let span = edge1 - edge0;
+    if span <= 0.0 {
+        return if x >= edge1 { 1.0 } else { 0.0 };
+    }
+    let t = ((x - edge0) / span).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Classifies arm/hand/finger joints as (side: +1 left, -1 right, distal forearm-or-hand).

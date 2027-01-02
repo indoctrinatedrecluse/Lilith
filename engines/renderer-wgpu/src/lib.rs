@@ -643,14 +643,17 @@ impl Renderer {
         let view = look_at_rh(cam_pos, target, Vec3::Y);
         let proj = perspective_rh(fov.to_radians(), aspect, 0.05, 20.0);
         let awk = awaken.clamp(0.0, 1.0);
+        let eg = eye_glow.clamp(0.0, 1.0);
+        let ember = eg * eg;
+        let blaze = ember * eg;
         let uniforms = FrameUniforms {
             view_proj: (proj * view).to_cols_array_2d(),
             cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, time_s],
-            params_a: [awk, eyelid.clamp(0.0, 1.0), eye_glow.clamp(0.0, 1.0), 1.0],
-            params_b: [0.95 + awk * 0.65, 0.75 + awk * 1.15, 0.0, 0.0],
+            params_a: [awk, eyelid.clamp(0.0, 1.0), eg, 1.0],
+            params_b: [0.95 + awk * 0.65 + ember * 0.25, 0.75 + awk * 1.15 + ember * 0.90 + blaze * 0.60, 0.0, 0.0],
         };
         if let Some(model) = &mut self.avatar {
-            model.pose_face(awk, breath, eyelid, sway);
+            model.pose_face(awk, breath, eyelid, sway, time_s);
         }
         if self.avatar.is_some() {
             let palette = BoneUniforms {
