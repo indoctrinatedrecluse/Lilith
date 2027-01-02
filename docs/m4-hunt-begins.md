@@ -43,5 +43,4 @@ Hunt-to-Vault path were verified against a local test server.
 - Short Hunt workspace launch: Rust engine connected, frame saved at 1920×1140, clean
   exit.
 
-The M3 V copy path still batches its event output in the Blood one-shot client; M4's
-persistent event pipe is live.
+M3's V copy path was later upgraded to a persistent non-blocking event pipe in M5.

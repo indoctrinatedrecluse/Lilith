@@ -776,8 +776,8 @@ fn draw_left_rail(s: State, mut v: ui.View<Msg>) {
         v.col("qa_group", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
             if s.fs_mode {
                 let h = s.user_home
-                rail_link(mut v, "qa_proj", "*", "Lilith", s.current_path == "d:\\Projects\\Lilith" || s.current_path == "D:\\Projects\\Lilith", Msg.NavigatePath { path: "D:\\Projects\\Lilith" })
                 if h.len() > 0u64 {
+                    rail_link(mut v, "qa_home", "*", "Home", s.current_path == h, Msg.NavigatePath { path: h.clone() })
                     let p_desk = join_win_path(h, "Desktop")
                     let p_dl = join_win_path(h, "Downloads")
                     let p_doc = join_win_path(h, "Documents")

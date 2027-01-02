@@ -56,6 +56,21 @@ pub struct Renderer {
     mesh_pipeline: wgpu::RenderPipeline,
     avatar: Option<avatar::AvatarModel>,
     avatar_textures: Vec<TextureBinding>,
+    pending_avatar: Option<(
+        std::sync::mpsc::Receiver<Result<avatar::AvatarModel, String>>,
+        std::thread::JoinHandle<()>,
+    )>,
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        // Wait for any background avatar-loader thread to exit before the host
+        // calls FreeLibrary on lilith_r3d.dll, preventing an unload crash.
+        if let Some((rx, handle)) = self.pending_avatar.take() {
+            drop(rx);
+            let _ = handle.join();
+        }
+    }
 }
 
 fn downsample_rgba(source: &[u8], width: u32, height: u32) -> Vec<u8> {
@@ -434,6 +449,7 @@ impl Renderer {
             mesh_pipeline,
             avatar: None,
             avatar_textures: Vec::new(),
+            pending_avatar: None,
         })
     }
 
@@ -441,8 +457,7 @@ impl Renderer {
         &self.backend_name
     }
 
-    pub fn load_avatar(&mut self, path: &str) -> Result<(usize, usize, usize, usize), String> {
-        let model = avatar::AvatarModel::load(path)?;
+    fn install_avatar(&mut self, model: avatar::AvatarModel) -> (usize, usize, usize, usize) {
         let summary = (
             model.mesh.verts.len(),
             model.joint_names.len(),
@@ -461,7 +476,56 @@ impl Renderer {
             )
         }).collect();
         self.avatar = Some(model);
-        Ok(summary)
+        summary
+    }
+
+    pub fn load_avatar(&mut self, path: &str) -> Result<(usize, usize, usize, usize), String> {
+        if let Some((rx, handle)) = self.pending_avatar.take() {
+            drop(rx);
+            let _ = handle.join();
+        }
+        let model = avatar::AvatarModel::load(path)?;
+        Ok(self.install_avatar(model))
+    }
+
+    /// Starts decoding the GLB avatar, sibling morph targets, and textures on a background thread.
+    /// The procedural vampire renders immediately until `poll_avatar_load` installs the finished model.
+    pub fn start_avatar_load(&mut self, path: &str) {
+        if let Some((rx, handle)) = self.pending_avatar.take() {
+            drop(rx);
+            let _ = handle.join();
+        }
+        let owned = path.to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let result = avatar::AvatarModel::load(&owned);
+            let _ = tx.send(result);
+        });
+        self.pending_avatar = Some((rx, handle));
+    }
+
+    fn poll_avatar_load(&mut self) {
+        let state = match &self.pending_avatar {
+            Some((rx, _)) => match rx.try_recv() {
+                Ok(res) => Some(res),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            },
+            None => return,
+        };
+        if let Some((_, handle)) = self.pending_avatar.take() {
+            let _ = handle.join();
+        }
+        if let Some(result) = state {
+            match result {
+                Ok(model) => {
+                    self.install_avatar(model);
+                }
+                Err(e) => {
+                    set_error(e);
+                }
+            }
+        }
     }
 
     pub fn width(&self) -> u32 {
@@ -633,6 +697,7 @@ impl Renderer {
         out_bgra: &mut [u8],
     ) -> Result<(), String> {
         let aspect = self.width as f32 / self.height as f32;
+        self.poll_avatar_load();
         let (cam_pos, target, fov) = if let Some(model) = &self.avatar {
             let fov = 30.0_f32;
             let distance = (model.portrait.height * 0.5) / (fov.to_radians() * 0.5).tan();
@@ -696,13 +761,18 @@ pub unsafe extern "C" fn lilith_r3d_load_avatar(r: *mut Renderer, path: *const c
             return 0;
         }
     };
-    match unsafe { &mut *r }.load_avatar(path) {
-        Ok(_) => 1,
-        Err(e) => {
-            set_error(e);
-            0
-        }
+    let renderer = unsafe { &mut *r };
+    if std::env::var_os("LILITH_SYNC_AVATAR").is_some() {
+        return match renderer.load_avatar(path) {
+            Ok(_) => 1,
+            Err(e) => {
+                set_error(e);
+                0
+            }
+        };
     }
+    renderer.start_avatar_load(path);
+    1
 }
 
 #[unsafe(no_mangle)]

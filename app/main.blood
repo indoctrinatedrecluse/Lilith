@@ -488,14 +488,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
         return 0u8
     }
     if want_diag {
-        let fs = find_fs_engine()
-        let dl = find_dl_engine()
-        let r3d = if exists_safe("lilith_r3d.dll") || exists_safe("build\\lilith_r3d.dll") { "available" } else { "missing (CPU chalice fallback)" }
-        log("Lilith 0.1.0 diagnostics\n")
-        log("3D renderer: $r3d\n")
-        log("V filesystem: ${if fs.len() > 0u64 { "available" } else { "missing" }}\n")
-        log("Rust downloads: ${if dl.len() > 0u64 { "available" } else { "missing" }}\n")
-        return if fs.len() > 0u64 && dl.len() > 0u64 { 0u8 } else { 1u8 }
+        provide { FsPipe } {
+            let fs = find_fs_engine()
+            let dl = find_dl_engine()
+            let r3d_path = resolve_sibling_exe("lilith_r3d.dll")
+            let r3d = if r3d_path.len() > 0u64 { "available" } else { "missing (CPU chalice fallback)" }
+            log("Lilith 0.1.0 diagnostics\n")
+            log("3D renderer: $r3d\n")
+            log("V filesystem: ${if fs.len() > 0u64 { "available" } else { "missing" }}\n")
+            log("Rust downloads: ${if dl.len() > 0u64 { "available" } else { "missing" }}\n")
+            return if fs.len() > 0u64 && dl.len() > 0u64 { 0u8 } else { 1u8 }
+        }
     }
     provide { ui.WindowHost, R3d, Dl, FsPipe } {
         run_shell()
@@ -514,7 +517,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
     let init_awaken: i64 = -1
     let init_fill: i64 = -1
     let init_glow: i64 = -1
-    let init_path: str = "D:\\Projects\\Lilith"
+    let init_path: str = ""
     let init_download_url: str = ""
     let init_download_dir: str = ""
     let init_dl_control: str = ""
@@ -560,7 +563,7 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
             init_sel = std.num.parse_u64(args[i + 1u64]) ?? 0u64
             i += 2u64
         } else if a == "--path" && i + 1u64 < args.len() {
-            init_path = args[i + 1u64]
+            init_path = args[i + 1u64].clone()
             i += 2u64
         } else if a == "--sample" {
             force_sample = true
@@ -655,6 +658,9 @@ fn run_shell() -> u8 needs { ui.WindowHost, R3d, Dl, FsPipe, std.sys.Env, std.sy
     state.view_mode = init_view
     state.anim_mode = init_anim
     state.user_home = std.sys.Env.var("USERPROFILE") ?? ""
+    if init_path.len() == 0u64 {
+        init_path = if state.user_home.len() > 0u64 { state.user_home.clone() } else { "C:\\" }
+    }
     state.dl_destination_dir = join_win_path(state.user_home, "Downloads")
     state.index_path = join_win_path(join_win_path(state.user_home, "AppData\\Local\\Lilith"), "index-v1.jsonl")
     if init_download_dir.len() > 0u64 { state.dl_destination_dir = init_download_dir.clone() }

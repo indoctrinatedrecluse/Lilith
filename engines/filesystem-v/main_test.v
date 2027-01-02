@@ -43,4 +43,18 @@ fn test_archive_preflight_rejects_absolute_and_parent_traversal_paths() {
 	assert !archive_paths_safe('../outside.txt')
 	assert !archive_paths_safe('C:/outside.txt')
 	assert !archive_paths_safe('/outside.txt')
+	assert !archive_paths_safe('folder/sub:ads_stream')
+	assert !archive_paths_safe('\\\\?\\C:\\outside.txt')
+	assert !archive_paths_safe('folder\\..\\escape.txt')
+}
+
+fn test_archive_verbose_rejects_links_and_special_entries() {
+	assert archive_verbose_safe('-rw-r--r-- 0 0 0 10 Jan 1 12:00 nested/file.txt\ndrwxr-xr-x 0 0 0 0 Jan 1 12:00 nested/')
+	assert !archive_verbose_safe('lrwxrwxrwx 0 0 0 0 Jan 1 12:00 link -> /etc/passwd')
+	assert !archive_verbose_safe('-rw-r--r-- 0 0 0 0 Jan 1 12:00 hard link to other.txt')
+	assert !archive_verbose_safe('crw-r--r-- 0 0 0 0 Jan 1 12:00 devnode')
+}
+
+fn test_json_esc_escapes_control_characters() {
+	assert json_esc('a\x08b\x0cc\x01d') == 'a\\bb\\fc\\u0001d'
 }

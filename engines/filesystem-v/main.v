@@ -43,13 +43,38 @@ fn archive_command(args []string) !(string, int, string) {
 fn archive_paths_safe(listing string) bool {
 	for raw in listing.split_into_lines() {
 		item := raw.trim_space().replace('\\', '/')
-		if item.len == 0 || item.starts_with('/') || (item.len >= 2 && item[1] == `:`) {
+		if item.len == 0 || item.starts_with('/') {
 			return false
+		}
+		// Reject Windows drive prefixes, UNC/extended prefixes (\\?\), and NTFS ADS streams (file:stream).
+		if item.contains(':') {
+			return false
+		}
+		for b in item.bytes() {
+			if b < 0x20 {
+				return false
+			}
 		}
 		for part in item.split('/') {
 			if part == '..' {
 				return false
 			}
+		}
+	}
+	return true
+}
+
+fn archive_verbose_safe(verbose string) bool {
+	for row in verbose.split_into_lines() {
+		trimmed := row.trim_space()
+		if trimmed.len == 0 {
+			continue
+		}
+		if trimmed[0] != `-` && trimmed[0] != `d` {
+			return false
+		}
+		if trimmed.contains(' -> ') || trimmed.contains(' link to ') {
+			return false
 		}
 	}
 	return true
@@ -110,12 +135,9 @@ fn handle_archive_extract(id u64, archive string, destination string) {
 		emit_err(id, 'archive_error', verbose_err.trim_space())
 		return
 	}
-	for row in verbose.split_into_lines() {
-		trimmed := row.trim_space()
-		if trimmed.len > 0 && trimmed[0] != `-` && trimmed[0] != `d` {
-			emit_err(id, 'unsafe_archive', 'archive links and special files are not extracted')
-			return
-		}
+	if !archive_verbose_safe(verbose) {
+		emit_err(id, 'unsafe_archive', 'archive links and special files are not extracted')
+		return
 	}
 	total_entries := u64(listing.split_into_lines().filter(it.trim_space().len > 0).len)
 	emit_event(id, 'extract', 'preparing', 0, total_entries, 0)
@@ -151,12 +173,29 @@ struct IndexEntry {
 }
 
 fn json_esc(s string) string {
-	mut out := s.replace('\\', '\\\\')
-	out = out.replace('"', '\\"')
-	out = out.replace('\n', '\\n')
-	out = out.replace('\r', '\\r')
-	out = out.replace('\t', '\\t')
-	return out
+	hex := '0123456789abcdef'
+	mut out := []u8{cap: s.len + 8}
+	for b in s.bytes() {
+		match b {
+			`\\` { out << `\\`; out << `\\` }
+			`"` { out << `\\`; out << `"` }
+			`\n` { out << `\\`; out << `n` }
+			`\r` { out << `\\`; out << `r` }
+			`\t` { out << `\\`; out << `t` }
+			`\b` { out << `\\`; out << `b` }
+			`\f` { out << `\\`; out << `f` }
+			else {
+				if b < 0x20 {
+					out << `\\`; out << `u`; out << `0`; out << `0`
+					out << hex[(b >> 4) & 0x0f]
+					out << hex[b & 0x0f]
+				} else {
+					out << b
+				}
+			}
+		}
+	}
+	return out.bytestr()
 }
 
 fn emit(line string) {
@@ -392,26 +431,84 @@ fn handle_index(id u64, root string, index_path string) {
 		return
 	}
 	os.mv(temp_path, index_path) or {
-		os.rm(temp_path) or {}
-		emit_event(id, 'index', 'failed', count, 0, 0)
-		emit_err(id, 'io_error', err.msg())
-		return
+		// On Windows, replacing an existing file can fail if the target already exists.
+		// Only replace once the temporary snapshot is fully written and closed.
+		if os.exists(index_path) {
+			backup_path := '${index_abs}.bak-${id}'
+			os.rm(backup_path) or {}
+			os.mv(index_path, backup_path) or {
+				os.rm(temp_path) or {}
+				emit_event(id, 'index', 'failed', count, 0, 0)
+				emit_err(id, 'io_error', err.msg())
+				return
+			}
+			os.mv(temp_path, index_path) or {
+				os.mv(backup_path, index_path) or {}
+				os.rm(temp_path) or {}
+				emit_event(id, 'index', 'failed', count, 0, 0)
+				emit_err(id, 'io_error', err.msg())
+				return
+			}
+			os.rm(backup_path) or {}
+		} else {
+			os.rm(temp_path) or {}
+			emit_event(id, 'index', 'failed', count, 0, 0)
+			emit_err(id, 'io_error', err.msg())
+			return
+		}
 	}
 	emit_event(id, 'index', 'completed', count, count, 0)
 	emit('{"v":${proto_version},"id":${id},"type":"indexed","root":"${json_esc(root)}","index":"${json_esc(index_path)}","count":${count},"skipped":${skipped}}')
 }
 
-fn handle_search(id u64, index_path string, query string) {
-	lines := os.read_lines(index_path) or {
-		emit_err(id, 'index_not_found', err.msg())
-		return
+fn stream_index_entries(index_path string, on_entry fn (IndexEntry)) ! {
+	mut file := os.open(index_path)!
+	defer { file.close() }
+	mut chunk := []u8{len: copy_chunk_bytes}
+	mut carry := []u8{}
+	for {
+		n := file.read(mut chunk) or { break }
+		if n <= 0 { break }
+		mut start := 0
+		for i := 0; i < n; i++ {
+			if chunk[i] == `\n` {
+				mut line := ''
+				if carry.len > 0 {
+					carry << chunk[start..i]
+					line = carry.bytestr().trim_right('\r')
+					carry.clear()
+				} else {
+					line = chunk[start..i].bytestr().trim_right('\r')
+				}
+				start = i + 1
+				if line.len > 0 {
+					entry := json2.decode[IndexEntry](line) or { continue }
+					on_entry(entry)
+				}
+			}
+		}
+		if start < n {
+			carry << chunk[start..n]
+		}
 	}
+	if carry.len > 0 {
+		line := carry.bytestr().trim_right('\r')
+		if line.len > 0 {
+			entry := json2.decode[IndexEntry](line) or { return }
+			on_entry(entry)
+		}
+	}
+}
+
+fn handle_search(id u64, index_path string, query string) {
 	mut matched := u64(0)
-	for line in lines {
-		entry := json2.decode[IndexEntry](line) or { continue }
-		if !matches_index_query(entry, query) { continue }
+	stream_index_entries(index_path, fn [id, query, mut matched] (entry IndexEntry) {
+		if !matches_index_query(entry, query) { return }
 		matched++
 		emit('{"v":${proto_version},"id":${id},"type":"search_item","item":${json2.encode(entry)}}')
+	}) or {
+		emit_err(id, 'index_not_found', err.msg())
+		return
 	}
 	emit('{"v":${proto_version},"id":${id},"type":"search_complete","query":"${json_esc(query)}","count":${matched}}')
 }
@@ -436,24 +533,26 @@ fn hash_file(path string) ?string {
 }
 
 fn handle_duplicates(id u64, index_path string) {
-	lines := os.read_lines(index_path) or {
-		emit_err(id, 'index_not_found', err.msg())
-		return
-	}
 	mut by_size := map[u64][]IndexEntry{}
-	for line in lines {
-		entry := json2.decode[IndexEntry](line) or { continue }
-		if entry.is_dir { continue }
+	stream_index_entries(index_path, fn [mut by_size] (entry IndexEntry) {
+		if entry.is_dir { return }
 		mut group := by_size[entry.size_bytes]
 		group << entry
 		by_size[entry.size_bytes] = group
+	}) or {
+		emit_err(id, 'index_not_found', err.msg())
+		return
 	}
 	mut group_id := u64(0)
+	mut skipped := u64(0)
 	for _, candidates in by_size {
 		if candidates.len < 2 { continue }
 		mut by_hash := map[string][]IndexEntry{}
 		for entry in candidates {
-			hash := hash_file(entry.path) or { continue }
+			hash := hash_file(entry.path) or {
+				skipped++
+				continue
+			}
 			mut group := by_hash[hash]
 			group << entry
 			by_hash[hash] = group
@@ -464,7 +563,7 @@ fn handle_duplicates(id u64, index_path string) {
 			emit('{"v":${proto_version},"id":${id},"type":"duplicate_group","group_id":${group_id},"size_bytes":${group[0].size_bytes},"sha256":"${hash}","items":[${group.map(json2.encode(it)).join(",")}] }')
 		}
 	}
-	emit('{"v":${proto_version},"id":${id},"type":"duplicates_complete","groups":${group_id}}')
+	emit('{"v":${proto_version},"id":${id},"type":"duplicates_complete","groups":${group_id},"skipped":${skipped}}')
 }
 
 fn handle_mkdir(id u64, target string) {
@@ -518,8 +617,13 @@ fn handle_copy_file(id u64, kind string, src string, dst string) bool {
 		return false
 	}
 	if os.is_dir(src) {
+		if os.exists(dst) {
+			emit_event(id, kind, 'failed', 0, 0, 0)
+			emit_err(id, 'already_exists', 'destination already exists: ${dst}')
+			return false
+		}
 		emit_event(id, kind, 'preparing', 0, 0, 0)
-		os.cp_all(src, dst, true) or {
+		os.cp_all(src, dst, false) or {
 			emit_event(id, kind, 'failed', 0, 0, 0)
 			emit_err(id, 'io_error', err.msg())
 			return false
@@ -655,6 +759,10 @@ fn handle_json_line(line string) bool {
 	}
 	req := json2.decode[JsonReq](trimmed) or {
 		emit_err(0, 'bad_json', err.msg())
+		return true
+	}
+	if req.v != proto_version {
+		emit_err(req.id, 'protocol_version', 'expected v: ${proto_version}')
 		return true
 	}
 	match req.cmd {

@@ -8,6 +8,31 @@ pub extern service FsPipe {
     fn send(handle: u64, line: [u8]) -> i32 = "lilith_fs_send";
     fn read(handle: u64, @ptr mut out: [u8], cap: u64) -> u64 = "lilith_fs_read";
     fn close(handle: u64) = "lilith_fs_close";
+    fn exe_dir(@ptr mut out: [u8], cap: u64) -> u64 = "lilith_fs_exe_dir";
+}
+
+pub fn app_exe_dir() -> str needs { FsPipe } {
+    let b: buf<u8> = std.buf.filled<u8>(4096u64, 0u8)
+    let n = {
+        let dst: [u8] = std.buf.slice_u8_mut(mut b, 0u64, 4096u64)
+        FsPipe.exe_dir(mut dst, 4096u64)
+    }
+    if n == 0u64 { return "" }
+    let out = ""
+    try { out = std.text.from_utf8_slice(std.buf.slice_u8_mut(mut b, 0u64, n))? } catch { std.Malformed { .. } => out = "" }
+    out
+}
+
+pub fn resolve_sibling_exe(name: str) -> str needs { std.sys.Fs, FsPipe } {
+    let dir = app_exe_dir()
+    if dir.len() > 0u64 {
+        let beside = join_win_path(dir, name)
+        if exists_safe(beside) { return beside }
+    }
+    let in_build = join_win_path("build", name)
+    if exists_safe(in_build) { return in_build }
+    if exists_safe(name) { return name.clone() }
+    ""
 }
 
 pub struct FsPipeRequest {
@@ -23,16 +48,34 @@ pub fn fs_pipe_open(exe: str) -> u64 needs { FsPipe } {
     FsPipe.open(b.view_of())
 }
 
-fn fs_quote(s: str) -> str {
+fn hex_digit(v: u8) -> u8 {
+    let n = v & 0x0fu8
+    if n < 10u8 { 48u8 + n } else { 87u8 + n }
+}
+
+pub fn json_quote_str(s: str) -> str {
     let out = std.bytes.Bytes.with_capacity(s.len() + 2u64)
     out.push_byte(34u8)
     for i in 0u64..s.len() {
         let ch = s.byte(i)
-        if ch == 34u8 || ch == 92u8 { out.push_byte(92u8) }
-        if ch == 10u8 { out.push_byte(92u8); out.push_byte(110u8) }
+        if ch == 34u8 || ch == 92u8 {
+            out.push_byte(92u8)
+            out.push_byte(ch)
+        } else if ch == 10u8 { out.push_byte(92u8); out.push_byte(110u8) }
         else if ch == 13u8 { out.push_byte(92u8); out.push_byte(114u8) }
         else if ch == 9u8 { out.push_byte(92u8); out.push_byte(116u8) }
-        else { out.push_byte(ch) }
+        else if ch == 8u8 { out.push_byte(92u8); out.push_byte(98u8) }
+        else if ch == 12u8 { out.push_byte(92u8); out.push_byte(102u8) }
+        else if ch < 32u8 {
+            out.push_byte(92u8)
+            out.push_byte(117u8)
+            out.push_byte(48u8)
+            out.push_byte(48u8)
+            out.push_byte(hex_digit(ch >> 4u8))
+            out.push_byte(hex_digit(ch))
+        } else {
+            out.push_byte(ch)
+        }
     }
     out.push_byte(34u8)
     let result = ""
@@ -41,7 +84,7 @@ fn fs_quote(s: str) -> str {
 }
 
 pub fn fs_pipe_send_op(handle: u64, id: u64, req: FsPipeRequest) -> bool needs { FsPipe } {
-    let line = "{\"v\":1,\"id\":${id},\"cmd\":${fs_quote(req.cmd)},\"path\":${fs_quote(req.path)},\"src\":${fs_quote(req.src)},\"dst\":${fs_quote(req.dst)},\"query\":${fs_quote(req.query)}}"
+    let line = "{\"v\":1,\"id\":${id},\"cmd\":${json_quote_str(req.cmd)},\"path\":${json_quote_str(req.path)},\"src\":${json_quote_str(req.src)},\"dst\":${json_quote_str(req.dst)},\"query\":${json_quote_str(req.query)}}"
     let b = std.bytes.of_str(line)
     FsPipe.send(handle, b.view_of()) != 0
 }
@@ -128,16 +171,8 @@ fn exists_safe(p: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
 }
 
-pub fn find_fs_engine() -> str needs { std.sys.Fs } {
-    if exists_safe("d:\\Projects\\Lilith\\build\\lilith-fs-v.exe") {
-        "d:\\Projects\\Lilith\\build\\lilith-fs-v.exe"
-    } else if exists_safe("build\\lilith-fs-v.exe") {
-        "build\\lilith-fs-v.exe"
-    } else if exists_safe("lilith-fs-v.exe") {
-        "lilith-fs-v.exe"
-    } else {
-        ""
-    }
+pub fn find_fs_engine() -> str needs { std.sys.Fs, FsPipe } {
+    resolve_sibling_exe("lilith-fs-v.exe")
 }
 
 fn run_fs_cli(exe: str, move args: Vec<str>) -> str needs { std.sys.Process } {

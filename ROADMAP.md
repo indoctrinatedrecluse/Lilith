@@ -23,7 +23,7 @@ Detailed checklist and milestone tracker for all M-phases (`M0`–`M5`) leading 
 - [x] Explorer has one main location view, breadcrumb path, left navigation, and a conventional toolbar.
 - [x] Users can navigate folders, select/open items, and switch between grid and details/list views.
 - [x] Chalice is a real 3D object; liquid visibly responds to simulated and real download progress.
-- [x] Vampire is a real 3D animated character; awakening is driven by simulated and real file-operation progress *(procedural stand-in ready for Blender `.glb` swap)*.
+- [x] Vampire is a real 3D animated character; awakening is driven by simulated and real file-operation progress (rigged GLB avatar with 53 morph targets loaded when present; procedural stand-in fallback).
 - [x] A real local directory can be browsed through V (`lilith-fs-v.exe`).
 - [x] A real HTTP/HTTPS download can be started and its progress displayed (`M4`).
 - [x] One unified operation center displays concurrent real download and filesystem operations (`M5`).
@@ -210,7 +210,6 @@ launch the app.
 - Torrent / magnet download workflows
 - Browser extensions and media extraction
 - Hostile archive fixtures and extraction interruption/fault recovery (M10)
-- Plugin marketplace / scripting ecosystem
-- Full indexing, duplicate detection, and advanced search
-- Enterprise-grade crash/recovery guarantees
-- Deep performance tuning, virtualized 10k+ row scrolling, native OLE drag-and-drop, and shared DXGI/D3D12 zero-copy texture handles
+- Plugin marketplace / scripting ecosystem (M8)
+- Enterprise-grade crash/recovery guarantees (M10)
+- Deep performance tuning, virtualized 10k+ row scrolling, native OLE drag-and-drop, and shared DXGI/D3D12 zero-copy texture handles (M9)

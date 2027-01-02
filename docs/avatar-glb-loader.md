@@ -94,6 +94,11 @@ Known export gaps in this GLB:
   full PBR sets (Normal/Roughness/Metallic/AO), `Suit_Variation` colorways (Asmodeus,
   Prestigious) and the modular FBX parts, none of which are wired yet.
 
+The C ABI (`lilith_r3d_load_avatar`) decodes the GLB, sibling morph export, and external
+textures on a background thread so the first window frame opens immediately with the
+procedural vampire fallback and swaps seamlessly to the rigged avatar once ready. Set
+`LILITH_SYNC_AVATAR=1` for deterministic synchronous loading in capture scripts.
+
 ## Render resolution
 
 The Blood app renders both external texture slots at `512×512` (`TEX_W/TEX_H` in
@@ -102,9 +107,9 @@ optional pixel size (`preview <glb> <px>`, tested at 800) for high-resolution st
 The skinned mesh is already the full high-poly source geometry; there is no lower LOD
 in use.
 
-A separate Facemorphs `.blend` can be exported to GLB as glTF morph targets (shape keys)
-and/or facial animation clips; the loader will need a morph-weight path before those
-targets drive the face.
+The loader discovers and applies the sibling morph export automatically; if a GLB
+without a sibling morph file is supplied, the bone rig continues to animate eyelids and
+expressions procedurally.
 
 ## Progression capture
 

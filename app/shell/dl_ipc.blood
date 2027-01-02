@@ -8,14 +8,8 @@ pub extern service Dl {
     fn close(handle: u64) = "lilith_dl_close";
 }
 
-pub fn find_dl_engine() -> str needs { std.sys.Fs } {
-    if exists_safe("d:\\Projects\\Lilith\\build\\lilith-dl-rs.exe") {
-        "d:\\Projects\\Lilith\\build\\lilith-dl-rs.exe"
-    } else if exists_safe("build\\lilith-dl-rs.exe") {
-        "build\\lilith-dl-rs.exe"
-    } else if exists_safe("lilith-dl-rs.exe") {
-        "lilith-dl-rs.exe"
-    } else { "" }
+pub fn find_dl_engine() -> str needs { std.sys.Fs, FsPipe } {
+    resolve_sibling_exe("lilith-dl-rs.exe")
 }
 
 fn dl_open(exe: str) -> u64 needs { Dl } {
@@ -28,25 +22,8 @@ fn dl_send_text(handle: u64, line: str) -> bool needs { Dl } {
     Dl.send(handle, b.view_of()) != 0
 }
 
-fn json_quote(s: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(s.len() + 2u64)
-    out.push_byte(34u8)
-    for i in 0u64..s.len() {
-        let b = s.byte(i)
-        if b == 34u8 || b == 92u8 { out.push_byte(92u8) }
-        if b == 10u8 { out.push_byte(92u8); out.push_byte(110u8) }
-        else if b == 13u8 { out.push_byte(92u8); out.push_byte(114u8) }
-        else if b == 9u8 { out.push_byte(92u8); out.push_byte(116u8) }
-        else { out.push_byte(b) }
-    }
-    out.push_byte(34u8)
-    let r = ""
-    try { r = out.to_str()? } catch { std.Malformed { .. } => r = "\"\"" }
-    r
-}
-
 pub fn dl_send_start(handle: u64, id: u64, url: str, path: str) -> bool needs { Dl } {
-    let line = "{\"v\":1,\"id\":${id},\"cmd\":\"download_start\",\"url\":${json_quote(url)},\"path\":${json_quote(path)}}"
+    let line = "{\"v\":1,\"id\":${id},\"cmd\":\"download_start\",\"url\":${json_quote_str(url)},\"path\":${json_quote_str(path)}}"
     dl_send_text(handle, line)
 }
 
